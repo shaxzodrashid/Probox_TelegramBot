@@ -6,6 +6,7 @@ process.env.BOT_ENABLED = 'false';
 process.env.API_ENABLED = 'true';
 process.env.API_KEY = 'test-api-key';
 process.env.API_HOST = '127.0.0.1';
+process.env.SUPPORT_GROUP_ID = '-1001234567890';
 
 type AppModule = typeof import('../server');
 type ServiceModule = typeof import('../../services/purchase-pdf-delivery.service');

@@ -1,3 +1,4 @@
+import { getLocaleFromConversation } from '../utils/locale';
 import { InlineKeyboard, Keyboard } from 'grammy';
 import { BotContext, BotConversation } from '../types/context';
 import { MessageTemplate, MessageTemplateService, MessageTemplateType } from '../services/message-template.service';
@@ -148,8 +149,7 @@ export async function adminTemplateCreateConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
+  const locale = await getLocaleFromConversation(conversation);
 
   await ctx.reply(i18n.t(locale, 'admin_campaign_template_create_guidance'), { parse_mode: 'HTML' });
 
@@ -195,9 +195,10 @@ export async function adminTemplateEditConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const adminSession = await conversation.external((c) => c.session);
-  const locale = adminSession?.__language_code || 'uz';
-  const target = adminSession?.adminTemplateEditTarget;
+  const { locale, target } = await conversation.external(({ session }) => ({
+    locale: session?.__language_code || 'uz',
+    target: session?.adminTemplateEditTarget,
+  }));
 
   if (!target) {
     await ctx.reply(i18n.t(locale, 'admin_error'), {
@@ -214,7 +215,7 @@ export async function adminTemplateEditConversation(
     return;
   }
 
-  let newValue: any = null;
+  let newValue: string | null = null;
 
   switch (target.field) {
     case 'title':

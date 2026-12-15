@@ -32,18 +32,15 @@ export class AdminService {
         filter?: UserFilter
     ): Promise<PaginatedResult<User>> {
         let query = db('users');
-        let countQuery = db('users');
 
         // Apply filters
         if (filter) {
             if (filter.isAdmin !== undefined) {
                 query = query.where('is_admin', filter.isAdmin);
-                countQuery = countQuery.where('is_admin', filter.isAdmin);
             }
 
             if (filter.isSupportBanned !== undefined) {
                 query = query.where('is_support_banned', filter.isSupportBanned);
-                countQuery = countQuery.where('is_support_banned', filter.isSupportBanned);
             }
 
             if (filter.search) {
@@ -53,16 +50,11 @@ export class AdminService {
                         .orWhereRaw('LOWER(last_name) LIKE LOWER(?)', [searchPattern])
                         .orWhere('phone_number', 'like', searchPattern);
                 });
-                countQuery = countQuery.where(function () {
-                    this.whereRaw('LOWER(first_name) LIKE LOWER(?)', [searchPattern])
-                        .orWhereRaw('LOWER(last_name) LIKE LOWER(?)', [searchPattern])
-                        .orWhere('phone_number', 'like', searchPattern);
-                });
             }
         }
 
         // Get total count
-        const [{ count }] = await countQuery.count('id as count');
+        const [{ count }] = await query.clone().count('id as count');
         const total = parseInt(count as string, 10);
 
         // Calculate pagination
@@ -159,17 +151,6 @@ export class AdminService {
             .first();
 
         return user?.is_support_banned ?? false;
-    }
-
-    /**
-     * Get all users for export
-     * Returns all user data for Excel generation
-     */
-    static async getAllUsers(): Promise<User[]> {
-        const users = await db('users')
-            .where('is_admin', false)
-            .orderBy('created_at', 'desc');
-        return users;
     }
 
     /**

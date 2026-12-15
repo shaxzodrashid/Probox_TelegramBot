@@ -1,5 +1,4 @@
-import Ocr from '@gutenye/ocr-node';
-import { logger } from '../utils/logger';
+import { runImageJob } from '../utils/passport/image-job';
 
 export interface PassportDataFields {
   cardNumber: string | null;
@@ -15,32 +14,12 @@ export interface OCRResult extends PassportDataFields {
 }
 
 export class OCRService {
-  private static ocrInstance: any = null;
-
-  static async getOcrInstance() {
-    if (!this.ocrInstance) {
-      this.ocrInstance = await Ocr.create();
-    }
-    return this.ocrInstance;
-  }
-
   static async recognizeText(imageBuffer: Buffer): Promise<string> {
-    try {
-      const ocr = await this.getOcrInstance();
-      const lines = await ocr.detect(imageBuffer as any);
-      return lines.map((l: any) => l.text).join('\n');
-    } catch (error) {
-      logger.error('OCR recognition error:', error);
-      throw error;
-    }
+    return runImageJob('ocr', imageBuffer);
   }
 
   static async extractPassportData(imageBuffer: Buffer): Promise<OCRResult> {
-    logger.debug('[OCR] Starting text recognition...');
-    const text = await this.recognizeText(imageBuffer);
-    logger.debug('[OCR] Recognition result:', text);
-
-    return this.extractPassportDataFromText(text);
+    return this.extractPassportDataFromText(await this.recognizeText(imageBuffer));
   }
 
   static extractPassportDataFromText(text: string): OCRResult {

@@ -2,69 +2,37 @@ import { Keyboard } from 'grammy';
 import { BotConversation, BotContext } from '../../types/context';
 import { i18n } from '../../i18n';
 import { normalizeButtonText } from './utils.part';
+import type { PassportDataFields } from '../../services/ocr.service';
 
 export async function handleManualMethod(
   conversation: BotConversation,
   ctx: BotContext,
-  locale: string
+  locale: string,
+  scan?: PassportDataFields,
 ): Promise<{ series: string; jshshir: string; lastCtx: BotContext } | null> {
-  const backBtn = i18n.t(locale, 'back');
-  const backBtnNormalized = normalizeButtonText(backBtn);
-  const backKeyboard = new Keyboard().text(backBtn).resized().oneTime();
+  const back = i18n.t(locale, 'back');
+  const reply_markup = new Keyboard().text(back).resized().oneTime();
+  let lastCtx = ctx;
 
-  let currentCtx = ctx;
-  await ctx.reply(i18n.t(locale, 'settings_passport_enter_series'), { 
-    reply_markup: backKeyboard 
-  }).catch(() => {});
-  
-  let currentSeries = '';
-  let currentJshshir = '';
-
-  while (true) {
-    const seriesCtx = await conversation.waitFor('message:text');
-    currentCtx = seriesCtx;
-    const rawText = seriesCtx.message?.text || '';
-    const normalizedText = normalizeButtonText(rawText);
-
-    if (normalizedText === backBtnNormalized) {
-      return null;
-    }
-
-    const series = rawText.toUpperCase().replace(/\s+/g, '');
-    if (/^[A-Z]{2}\d{7}$/.test(series)) {
-      currentSeries = series;
-      break;
-    } else {
-      await ctx.reply(i18n.t(locale, 'settings_passport_invalid_series'), {
-        reply_markup: backKeyboard
-      });
+  async function ask(field: 'series' | 'jshshir'): Promise<string | null> {
+    await ctx.reply(i18n.t(locale, 'settings_passport_enter_' + field), { reply_markup });
+    while (true) {
+      lastCtx = scan ? await conversation.wait() : await conversation.waitFor('message:text');
+      const text = lastCtx.message?.text || '';
+      if (normalizeButtonText(text) === normalizeButtonText(back)) return null;
+      const value = field === 'series' ? text.toUpperCase().replace(/\s+/g, '') : text.trim();
+      if (field === 'series' ? /^[A-Z]{2}\d{7}$/.test(value) : /^\d{14}$/.test(value)) {
+        return value;
+      }
+      await ctx.reply(i18n.t(locale, 'settings_passport_invalid_' + field), { reply_markup });
     }
   }
 
-  await ctx.reply(i18n.t(locale, 'settings_passport_enter_jshshir'), {
-    reply_markup: backKeyboard
-  });
-  while (true) {
-    const jshshirCtx = await conversation.waitFor('message:text');
-    currentCtx = jshshirCtx;
-    const rawText = jshshirCtx.message?.text || '';
-    const normalizedText = normalizeButtonText(rawText);
-
-    if (normalizedText === backBtnNormalized) {
-      return null;
-    }
-
-    const jshshir = rawText.trim();
-    if (/^\d{14}$/.test(jshshir)) {
-      currentJshshir = jshshir;
-      break;
-    } else {
-      await ctx.reply(i18n.t(locale, 'settings_passport_invalid_jshshir'), {
-        reply_markup: backKeyboard
-      });
-    }
+  if (scan && (!scan.cardNumber || !scan.jshshir)) {
+    await ctx.reply(i18n.t(locale, 'settings_passport_missing_data'));
   }
-
-  return { series: currentSeries, jshshir: currentJshshir, lastCtx: currentCtx };
+  const series = scan?.cardNumber || (await ask('series'));
+  if (!series) return null;
+  const jshshir = scan?.jshshir || (await ask('jshshir'));
+  return jshshir ? { series, jshshir, lastCtx } : null;
 }
-

@@ -20,10 +20,8 @@ import {
 
 const CRM_FILES_FIELD = 'files';
 
-type ApplicationFile = { buffer: Buffer; filename: string; contentType: string };
-
 type CrmSubmissionResult =
-  | { success: true; status: number; data: unknown }
+  | { success: true; status: number }
   | { success: false; message: string; status?: number; data?: unknown };
 
 function getApplicationDataKeyboard(locale: string): Keyboard {
@@ -96,14 +94,6 @@ function getCrmResponseFailureMessage(status: number, data: unknown): string | n
   return null;
 }
 
-function appendApplicationFiles(form: FormData, files: ApplicationFile[]) {
-  // Multipart "arrays" are represented by repeating the same field name.
-  // This keeps the payload as files: [file1, file2, file3] on the receiver side.
-  for (const { buffer, filename, contentType } of files) {
-    form.append(CRM_FILES_FIELD, buffer, { filename, contentType });
-  }
-}
-
 function appendApplicationPayload(form: FormData, payload: ApplicationPayload): void {
   form.append('clientName', payload.clientName);
   form.append('clientPhone', payload.clientPhone);
@@ -129,32 +119,12 @@ async function getApplicationImageObjects(
     .slice(0, 10);
 }
 
-async function loadApplicationImageBuffers(
-  conversation: BotConversation,
-  imageObjects: string[],
-): Promise<ApplicationFile[]> {
-  const imageBuffers: ApplicationFile[] = [];
-
-  for (const objPath of imageObjects) {
-    const rawBuffer = await conversation.external(() => minioService.getFileAsBuffer(objPath));
-    const buffer = Buffer.from(rawBuffer);
-
-    const ext = objPath.split('.').pop()?.toLowerCase() || 'jpg';
-    const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-    const filename = objPath.split('/').pop() || 'image.jpg';
-
-    imageBuffers.push({ buffer, filename, contentType });
-  }
-
-  return imageBuffers;
-}
-
-async function ensureApplicationAddress(
+export async function askForAddress(
   conversation: BotConversation,
   ctx: BotContext,
   locale: string,
   telegramId: number,
-): Promise<{ user: Awaited<ReturnType<typeof UserService.getLoggedInUser>>; ctx: BotContext }> {
+): Promise<BotContext> {
   let currentCtx = ctx;
 
   await currentCtx.reply(i18n.t(locale, 'settings_passport_ask_address'), {
@@ -206,10 +176,7 @@ async function ensureApplicationAddress(
       reply_markup: { remove_keyboard: true },
     });
 
-    return {
-      user: await conversation.external(() => UserService.getLoggedInUser(telegramId)),
-      ctx: currentCtx,
-    };
+    return currentCtx;
   }
 }
 
@@ -262,14 +229,8 @@ export async function submitApplication(
   }
 
   if (!user.address?.trim()) {
-    const addressResult = await ensureApplicationAddress(
-      conversation,
-      currentCtx,
-      locale,
-      telegramId,
-    );
-    currentCtx = addressResult.ctx;
-    user = addressResult.user;
+    currentCtx = await askForAddress(conversation, currentCtx, locale, telegramId);
+    user = await conversation.external(() => UserService.getLoggedInUser(telegramId));
 
     if (!user) {
       return false;
@@ -294,33 +255,23 @@ export async function submitApplication(
       return false;
     }
 
-    if (allImageObjects.length > 0) {
-      await currentCtx.reply(i18n.t(locale, 'settings_passport_processing'));
-    }
+    await currentCtx.reply(i18n.t(locale, 'settings_passport_processing'));
 
-    const imageBuffers = await loadApplicationImageBuffers(conversation, allImageObjects);
-
-    // Build form and send to CRM inside conversation.external()
-    // We wrap it in try/catch to ensure we return a plain serializable object,
-    // avoiding DataCloneError when Axios throws an error with non-clonable functions.
+    // Only the outcome belongs in grammY replay state. Multipart file data stays
+    // local to this one request, without extra clones for later updates.
     const result: CrmSubmissionResult = await conversation.external(async () => {
       try {
         const form = new FormData();
 
         appendApplicationPayload(form, payload);
-        appendApplicationFiles(form, imageBuffers);
-
-        logger.info(
-          `[CRM] Request for user ${telegramId}: ${JSON.stringify({
-            fields: payload,
-            files: imageBuffers.map((file) => ({
-              filename: file.filename,
-              contentType: file.contentType,
-              size: file.buffer.length,
-            })),
-          })}`,
-        );
-
+        for (const object of allImageObjects) {
+          const ext = object.split('.').pop()?.toLowerCase();
+          const contentType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+          form.append(CRM_FILES_FIELD, await minioService.getFileAsBuffer(object), {
+            filename: object.split('/').pop() || 'image.jpg',
+            contentType,
+          });
+        }
         const response = await axios.post(config.CRM_URL, form, {
           headers: form.getHeaders(),
           auth: {
@@ -332,10 +283,6 @@ export async function submitApplication(
           timeout: 45000, // 45 seconds timeout for stability
         });
 
-        logger.info(
-          `[CRM] Response for user ${telegramId}: status=${response.status}, data=${JSON.stringify(response.data)}`,
-        );
-
         const failureMessage = getCrmResponseFailureMessage(response.status, response.data);
         if (failureMessage) {
           return {
@@ -346,7 +293,7 @@ export async function submitApplication(
           };
         }
 
-        return { success: true, status: response.status, data: response.data };
+        return { success: true, status: response.status };
       } catch (error: unknown) {
         if (axios.isAxiosError(error)) {
           return {
@@ -371,7 +318,7 @@ export async function submitApplication(
     }
 
     logger.info(
-      `[CRM] Lead sent successfully for user ${telegramId}: ${JSON.stringify(result.data)}`,
+      `[CRM] Lead sent for user ${telegramId}, status=${result.status}`,
     );
     await conversation.external(() => redisService.delete(`pendingAction:${telegramId}`));
     await currentCtx.reply(i18n.t(locale, 'application_success'), {

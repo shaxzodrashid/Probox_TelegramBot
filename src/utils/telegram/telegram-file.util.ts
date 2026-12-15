@@ -19,13 +19,18 @@ export async function getTelegramFilePath(ctx: BotContext, fileId: string): Prom
 export async function downloadTelegramFileByPath(filePath: string): Promise<Buffer | null> {
   try {
     const url = `https://api.telegram.org/file/bot${config.BOT_TOKEN}/${filePath}`;
-    const response = await axios.get(url, {
+    const response = await axios.get<Buffer>(url, {
       responseType: 'arraybuffer',
       timeout: 15000,
     });
-    return Buffer.from(response.data);
+    return response.data;
   } catch (error) {
-    logger.error('Error downloading Telegram file:', error);
+    logger.error('Error downloading Telegram file:', error instanceof Error ? error.message : String(error));
     return null;
   }
+}
+
+export async function downloadTelegramPhoto(ctx: BotContext, fileId: string) {
+  const path = await getTelegramFilePath(ctx, fileId);
+  return path ? downloadTelegramFileByPath(path) : null;
 }

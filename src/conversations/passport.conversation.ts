@@ -3,278 +3,132 @@ import { BotConversation, BotContext } from '../types/context';
 import { i18n } from '../i18n';
 import { getMainKeyboardByLocale } from '../keyboards';
 import { UserService } from '../services/user.service';
-import { BranchService } from '../services/branch.service';
 import { minioService } from '../services/minio.service';
 import { logger } from '../utils/logger';
-import { normalizeButtonText, downloadFileByPath, getTelegramFilePath } from './passport_parts/utils.part';
+import { normalizeButtonText } from './passport_parts/utils.part';
+import { downloadTelegramPhoto } from '../utils/telegram/telegram-file.util';
+import { getLocaleFromConversation } from '../utils/locale';
 import { handlePhotoMethod } from './passport_parts/photo.part';
 import { handleManualMethod } from './passport_parts/manual.part';
 import { runConfirmationLoop } from './passport_parts/confirmation.part';
-import { submitApplication } from './application.conversation';
+import { askForAddress, submitApplication } from './application.conversation';
 import { redisService } from '../redis/redis.service';
-import { detectFace } from '../utils/passport/face-detection.util';
+import { runImageJob } from '../utils/passport/image-job';
 import { isMessageToDeleteNotFoundError } from '../utils/telegram/telegram-errors';
 
 export async function addPassportDataConversation(conversation: BotConversation, ctx: BotContext) {
   const telegramId = ctx.from?.id;
   if (!telegramId) return;
 
-  const locale = ctx.session?.__language_code || 'uz';
-  logger.debug(`[Passport] Conversation started. Locale: ${locale}, User: ${telegramId}`);
-
+  const locale = await getLocaleFromConversation(conversation);
   try {
-    const user = await UserService.getUserByTelegramId(telegramId);
-    const isAdmin = user?.is_admin || false;
-    const pendingAction = await conversation.external(() => redisService.get<string>(`pendingAction:${telegramId}`));
-    const shouldResumeApplication = pendingAction === 'application';
-
-    let currentSeries = '';
-    let currentJshshir = '';
-    let method = '';
-    let passportBuffers: Buffer[] = [];
-    let extractedFirstName: string | null = null;
-    let extractedLastName: string | null = null;
-    let currentCtx: BotContext = ctx;
-
-    const photoBtn = i18n.t(locale, 'settings_passport_method_photo');
-    const manualBtn = i18n.t(locale, 'settings_passport_method_manual');
-    const photoBtnNormalized = normalizeButtonText(photoBtn);
-    const manualBtnNormalized = normalizeButtonText(manualBtn);
-
-    const methodKeyboard = new Keyboard().text(photoBtn).text(manualBtn).resized().oneTime();
-
-    while (true) {
-      logger.debug('[Passport] Sending method selection keyboard');
-      await ctx.reply(i18n.t(locale, 'settings_add_passport_method'), {
-        reply_markup: methodKeyboard,
-      });
-
-      while (true) {
-        logger.debug('[Passport] Waiting for method selection...');
-        const methodCtx = await conversation.wait();
-        currentCtx = methodCtx;
-
-        if (!methodCtx.message?.text) {
-          logger.debug('[Passport] Non-text message received during method selection, prompting user');
-          await ctx.reply(i18n.t(locale, 'settings_add_passport_method'), {
-            reply_markup: methodKeyboard,
-          });
-          continue;
-        }
-
-        const text = normalizeButtonText(methodCtx.message.text);
-        logger.debug(`[Passport] Method selection received - raw: "${methodCtx.message.text}", normalized: "${text}"`);
-
-        if (text === photoBtnNormalized) {
-          method = 'method_photo';
-          break;
-        }
-
-        if (text === manualBtnNormalized) {
-          method = 'method_manual';
-          break;
-        }
-
-        await ctx.reply(i18n.t(locale, 'settings_add_passport_method'), {
-          reply_markup: methodKeyboard,
-        });
-      }
-
-      if (method === 'method_photo') {
-        const result = await handlePhotoMethod(conversation, currentCtx, locale);
-        if (!result) {
-          method = '';
-          continue;
-        }
-        currentSeries = result.series;
-        currentJshshir = result.jshshir;
-        extractedFirstName = result.firstName;
-        extractedLastName = result.lastName;
-        passportBuffers = result.buffers || [];
-        currentCtx = result.lastCtx;
-        break;
-      } else {
-        const result = await handleManualMethod(conversation, currentCtx, locale);
-        if (!result) {
-          method = '';
-          continue;
-        }
-        currentSeries = result.series;
-        currentJshshir = result.jshshir;
-        currentCtx = result.lastCtx;
-        break;
+    const isAdmin = await conversation.external(async () =>
+      Boolean((await UserService.getUserByTelegramId(telegramId))?.is_admin),
+    );
+    const shouldResumeApplication = await conversation.external(
+      async () => (await redisService.get<string>(`pendingAction:${telegramId}`)) === 'application',
+    );
+    const photo = i18n.t(locale, 'settings_passport_method_photo');
+    const manual = i18n.t(locale, 'settings_passport_method_manual');
+    const reply_markup = new Keyboard().text(photo).text(manual).resized().oneTime();
+    let data: Awaited<ReturnType<typeof handleManualMethod>> = null;
+    let photos: Awaited<ReturnType<typeof handlePhotoMethod>> = null;
+    while (!data) {
+      await ctx.reply(i18n.t(locale, 'settings_add_passport_method'), { reply_markup });
+      const choice = await conversation.wait();
+      const text = normalizeButtonText(choice.message?.text);
+      if (text === normalizeButtonText(photo)) {
+        photos = await handlePhotoMethod(conversation, choice, locale);
+        data = photos;
+      } else if (text === normalizeButtonText(manual)) {
+        data = await handleManualMethod(conversation, choice, locale);
       }
     }
 
-    const confirmedData = await runConfirmationLoop(conversation, currentCtx, locale, {
-      series: currentSeries,
-      jshshir: currentJshshir,
-    });
+    const confirmed = await runConfirmationLoop(conversation, data.lastCtx, locale, data);
+    let currentCtx = confirmed.lastCtx;
+    const saving = await currentCtx
+      .reply(i18n.t(locale, 'settings_passport_saving'))
+      .catch(() => null);
+    await currentCtx.replyWithChatAction('typing').catch(() => {});
 
-    currentSeries = confirmedData.series;
-    currentJshshir = confirmedData.jshshir;
-    currentCtx = confirmedData.lastCtx;
-    logger.debug(`[Passport] Confirmation done. series=${currentSeries}, jshshir=${currentJshshir}`);
-
-    let savingMsgId: number | null = null;
     try {
-      const msg = await currentCtx.reply(i18n.t(locale, 'settings_passport_saving'));
-      savingMsgId = msg.message_id;
-      await ctx.api.sendChatAction(currentCtx.chat!.id, 'typing').catch(() => {});
-    } catch (e) {
-      logger.debug(`[Passport] Error sending saving message: ${e}`);
-    }
-
-    await conversation.external(async () => {
-      await UserService.updateUserPassportData(telegramId, currentJshshir, currentSeries);
-
-      if (passportBuffers.length > 0) {
-        logger.debug(`[Passport] Uploading ${passportBuffers.length} passport images to MinIO for user ${telegramId}`);
-        await minioService.uploadUserPassport(telegramId, passportBuffers);
-      }
-
-      if (extractedFirstName || extractedLastName) {
-        const currentUser = await UserService.getUserByTelegramId(telegramId);
-        if (currentUser) {
-          const first = currentUser.first_name || extractedFirstName || null;
-          const last = currentUser.last_name || extractedLastName || null;
-
-          if ((!currentUser.first_name && extractedFirstName) || (!currentUser.last_name && extractedLastName)) {
-            logger.debug(`[Passport] Updating newly extracted names: ${first} ${last}`);
-            await UserService.updateUserName(telegramId, first, last);
+      await conversation.external(async (outside) => {
+        if (photos) {
+          // Telegram file IDs are stable. Resolve fresh paths after confirmation
+          // and get both sides before replacing any previously saved images.
+          const buffers: Buffer[] = [];
+          for (const fileId of photos.fileIds) {
+            const image =
+              (await downloadTelegramPhoto(outside, fileId)) ??
+              (await downloadTelegramPhoto(outside, fileId));
+            if (!image) throw new Error('Passport image download failed');
+            buffers.push(image);
+          }
+          await minioService.uploadUserPassport(telegramId, buffers);
+        }
+        await UserService.updateUserPassportData(telegramId, confirmed.jshshir, confirmed.series);
+        if (photos?.firstName || photos?.lastName) {
+          const user = await UserService.getUserByTelegramId(telegramId);
+          if (
+            user &&
+            ((!user.first_name && photos.firstName) || (!user.last_name && photos.lastName))
+          ) {
+            await UserService.updateUserName(
+              telegramId,
+              user.first_name || photos.firstName,
+              user.last_name || photos.lastName,
+            );
           }
         }
-      }
-    });
-
-    if (savingMsgId) {
-      await currentCtx.api.deleteMessage(currentCtx.chat!.id, savingMsgId).catch(() => {});
+      });
+    } catch (error) {
+      logger.error('[Passport] Could not save passport', error);
+      await currentCtx.reply(i18n.t(locale, 'settings_passport_save_error'));
+      return;
+    } finally {
+      if (saving) await ctx.api.deleteMessage(saving.chat.id, saving.message_id).catch(() => {});
     }
 
-    // --- Face ID STEP ---
-    logger.debug(`[Passport] Starting Face ID step for user ${telegramId}`);
-    
     await currentCtx.reply(i18n.t(locale, 'settings_passport_ask_face_id'), {
       reply_markup: { remove_keyboard: true },
     });
-
     while (true) {
-      const faceCtx = await conversation.wait();
-      currentCtx = faceCtx;
-
-      if (faceCtx.message?.photo) {
-        const fileId = faceCtx.message.photo[faceCtx.message.photo.length - 1].file_id;
-        
-        const feedbackMsg = await faceCtx.reply(i18n.t(locale, 'settings_passport_face_id_processing'));
-
-        const filePath = await getTelegramFilePath(faceCtx, fileId);
-        if (!filePath) {
-          await faceCtx.reply(i18n.t(locale, 'admin_error_generic'));
-          continue;
-        }
-
-        const buffer = await downloadFileByPath(filePath);
-        if (!buffer) {
-          await faceCtx.reply(i18n.t(locale, 'admin_error_generic'));
-          continue;
-        }
-
-        await ctx.api.sendChatAction(faceCtx.chat!.id, 'typing').catch(() => {});
-        const hasFace = await conversation.external(() => detectFace(buffer));
-        
-        if (hasFace) {
-          try {
-            await conversation.external(() => minioService.uploadFaceId(telegramId, buffer));
-          } catch (err) {
-            logger.error(`[Passport] Face ID storage failed for user ${telegramId}:`, err);
-            await faceCtx.api
-              .editMessageText(
-                faceCtx.chat!.id,
-                feedbackMsg.message_id,
-                i18n.t(locale, 'settings_passport_face_id_storage_error'),
-              )
-              .catch((editErr) => {
-                if (!isMessageToDeleteNotFoundError(editErr)) throw editErr;
-              });
-            continue;
-          }
-          await faceCtx.api
-            .editMessageText(
-              faceCtx.chat!.id,
-              feedbackMsg.message_id,
-              i18n.t(locale, 'settings_passport_face_id_success')
-            )
-            .catch((err) => {
-              if (!isMessageToDeleteNotFoundError(err)) throw err;
-            });
-          
-          // Continue to next step
-          break;
-        } else {
-          await faceCtx.api
-            .editMessageText(
-              faceCtx.chat!.id,
-              feedbackMsg.message_id,
-              i18n.t(locale, 'settings_passport_face_id_error'),
-            )
-            .catch((err) => {
-              if (!isMessageToDeleteNotFoundError(err)) throw err;
-            });
-          continue;
-        }
-      } else {
+      currentCtx = await conversation.wait();
+      const photos = currentCtx.message?.photo;
+      if (!photos?.length) {
         await currentCtx.reply(i18n.t(locale, 'settings_passport_ask_face_id'));
-      }
-    }
-    // --- End Face ID STEP ---
-
-    // --- Address STEP ---
-    logger.debug(`[Passport] Starting Address step for user ${telegramId}`);
-    
-    await currentCtx.reply(i18n.t(locale, 'settings_passport_ask_address'), {
-      reply_markup: new Keyboard()
-        .requestLocation(i18n.t(locale, 'settings_passport_btn_send_location'))
-        .resized()
-        .oneTime(),
-    });
-
-    while (true) {
-      const addressCtx = await conversation.wait();
-      currentCtx = addressCtx;
-
-      let extractedAddress: string | null = null;
-      
-      if (addressCtx.message?.location) {
-        let addressProcessingMsgId: number | null = null;
-        try {
-          const msg = await addressCtx.reply(i18n.t(locale, 'settings_passport_address_processing'));
-          addressProcessingMsgId = msg.message_id;
-          await ctx.api.sendChatAction(addressCtx.chat!.id, 'find_location').catch(() => {});
-        } catch {
-          addressProcessingMsgId = null;
-        }
-
-        const { latitude, longitude } = addressCtx.message.location;
-        extractedAddress = await conversation.external(() => 
-          BranchService.reverseGeocode(latitude, longitude)
-        );
-
-        if (addressProcessingMsgId) {
-          await addressCtx.api.deleteMessage(addressCtx.chat!.id, addressProcessingMsgId).catch(() => {});
-        }
-      } else if (addressCtx.message?.text) {
-        extractedAddress = addressCtx.message.text.trim();
-      }
-
-      if (!extractedAddress || extractedAddress.length === 0) {
-        await currentCtx.reply(i18n.t(locale, 'settings_passport_address_invalid'));
         continue;
       }
-
-      await conversation.external(() => UserService.updateUserAddress(telegramId, extractedAddress as string));
-      await currentCtx.reply(i18n.t(locale, 'settings_passport_address_success'));
-      break;
+      const feedback = await currentCtx.reply(
+        i18n.t(locale, 'settings_passport_face_id_processing'),
+      );
+      await currentCtx.replyWithChatAction('typing').catch(() => {});
+      const outcome = await conversation.external(async (outside) => {
+        const image = await downloadTelegramPhoto(outside, photos[photos.length - 1].file_id);
+        if (!image) return 'admin_error_generic';
+        try {
+          if (!(await runImageJob('face', image))) return 'settings_passport_face_id_error';
+        } catch (error) {
+          logger.error('[Passport] Face detection failed', error);
+          return 'settings_passport_face_id_error';
+        }
+        try {
+          await minioService.uploadFaceId(telegramId, image);
+          return 'settings_passport_face_id_success';
+        } catch (error) {
+          logger.error('[Passport] Face ID storage failed', error);
+          return 'settings_passport_face_id_storage_error';
+        }
+      });
+      await currentCtx.api
+        .editMessageText(feedback.chat.id, feedback.message_id, i18n.t(locale, outcome))
+        .catch((err) => {
+          if (!isMessageToDeleteNotFoundError(err)) throw err;
+        });
+      if (outcome === 'settings_passport_face_id_success') break;
     }
+    currentCtx = await askForAddress(conversation, currentCtx, locale, telegramId);
 
     if (shouldResumeApplication) {
       await ctx.reply(i18n.t(locale, 'settings_passport_success'), {

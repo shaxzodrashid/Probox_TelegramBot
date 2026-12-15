@@ -1,6 +1,5 @@
 import { BotConversation, BotContext } from '../types/context';
-import { Keyboard, InlineKeyboard, Api } from 'grammy';
-import { config } from '../config';
+import { Keyboard, InlineKeyboard } from 'grammy';
 import { getMainKeyboardByLocale } from '../keyboards';
 import { getAdminMenuKeyboard } from '../keyboards/admin.keyboards';
 import { i18n } from '../i18n';
@@ -10,13 +9,11 @@ import {
   User,
   UserService,
 } from '../services/user.service';
-import { OtpService } from '../services/otp.service';
 import { logger } from '../utils/logger';
 import { SapService } from '../sap/sap-hana.service';
 import { HanaService } from '../sap/hana.service';
 import { IBusinessPartner } from '../interfaces/business-partner.interface';
 import { getLocaleFromConversation } from '../utils/locale';
-import { isCallbackQueryExpiredError } from '../utils/telegram/telegram-errors';
 import { strictNormalizeUzPhone } from '../utils/uz-phone.util';
 import { sanitizeName } from '../utils/formatting/formatter.util';
 import { redisService } from '../redis/redis.service';
@@ -54,7 +51,7 @@ export async function verifySapUser(phoneNumber: string): Promise<IBusinessPartn
 /**
  * Requests the user's own Telegram contact until a valid one is shared or /start is called.
  */
-async function requestPhoneNumber(
+export async function requestSharedContactPhoneNumber(
   conversation: BotConversation,
   ctx: BotContext,
   locale: string,
@@ -96,7 +93,6 @@ async function requestPhoneNumber(
         };
       } catch (error) {
         logger.warn('Invalid phone number received from Telegram contact sharing:', {
-          phoneNumber: contact.phone_number,
           telegramId,
           error,
         });
@@ -108,117 +104,6 @@ async function requestPhoneNumber(
     }), {
       reply_markup: sharePhoneKeyboard,
     });
-  }
-}
-
-/**
- * Handles the OTP verification flow.
- * Returns true if verified, false if cancelled (e.g. /start).
- */
-export async function performOtpVerification(
-  conversation: BotConversation,
-  ctx: BotContext,
-  phoneNumber: string,
-  locale: string,
-): Promise<{ verified: boolean; lastCtx: BotContext }> {
-  const isDevelopment = process.env.NODE_ENV === 'development';
-  let timerId: NodeJS.Timeout | null = null;
-
-  const clearTimer = () => {
-    if (timerId) {
-      clearTimeout(timerId);
-      timerId = null;
-    }
-  };
-
-  const startResendTimer = (currentCtx: BotContext) => {
-    clearTimer();
-    const chatId = currentCtx.chat?.id;
-    if (!chatId) return;
-
-    timerId = setTimeout(async () => {
-      try {
-        const telegramId = currentCtx.from?.id;
-        if (telegramId) {
-          const existingUser = await UserService.getUserByTelegramId(telegramId);
-          if (existingUser) return;
-        }
-
-        const api = new Api(config.BOT_TOKEN);
-        const resendKeyboard = new Keyboard()
-          .text(i18n.t(locale, 'resend_otp_button'))
-          .resized()
-          .oneTime();
-
-        await api.sendMessage(chatId, i18n.t(locale, 'otp_resend_info'), {
-          reply_markup: resendKeyboard,
-        });
-      } catch (error) {
-        logger.error('Error sending automatic resend button:', error);
-      }
-    }, 60000);
-  };
-
-  const sendOtp = async (targetCtx: BotContext) => {
-    const otp = await conversation.external(() => OtpService.createOtp(phoneNumber));
-    const otpMessage = `${i18n.t(locale, 'otp_sent_wait')}\n\n${i18n.t(locale, 'ask_otp')}`;
-    const messageWithCode = isDevelopment ? `${otpMessage}\n\n🔑 Dev code: ${otp}` : otpMessage;
-    await targetCtx.reply(messageWithCode);
-    startResendTimer(targetCtx);
-  };
-
-  await sendOtp(ctx);
-
-  try {
-    while (true) {
-      const otpContext = await conversation.wait();
-      clearTimer();
-
-      const isResendButton = otpContext.message?.text === i18n.t(locale, 'resend_otp_button');
-      const isResendCallback = otpContext.callbackQuery?.data === 'resend_otp';
-
-      if (isResendButton || isResendCallback) {
-        if (isResendCallback) {
-          await otpContext.answerCallbackQuery().catch((err) => {
-            if (!isCallbackQueryExpiredError(err)) throw err;
-          });
-        }
-        await sendOtp(otpContext);
-        continue;
-      }
-
-      if (otpContext.message?.text === '/start') {
-        return { verified: false, lastCtx: otpContext };
-      }
-
-      const text = otpContext.message?.text;
-      if (text && /^\d{6}$/.test(text)) {
-        const isCorrect = await conversation.external(() =>
-          OtpService.verifyOtp(phoneNumber, text),
-        );
-
-        if (isCorrect) {
-          return { verified: true, lastCtx: otpContext };
-        }
-      }
-
-      if (otpContext.message) {
-        await conversation.external(() => OtpService.clearOtp(phoneNumber));
-
-        const resendKeyboard = new InlineKeyboard().text(
-          i18n.t(locale, 'resend_otp_button'),
-          'resend_otp',
-        );
-
-        await otpContext.reply(i18n.t(locale, 'invalid_otp'), {
-          reply_markup: resendKeyboard,
-        });
-
-        startResendTimer(otpContext);
-      }
-    }
-  } finally {
-    clearTimer();
   }
 }
 
@@ -290,11 +175,10 @@ export async function registrationConversation(conversation: BotConversation, ct
     );
     const locale = await getLocaleFromConversation(conversation);
 
-    const phoneResult = await requestPhoneNumber(conversation, ctx, locale);
+    const phoneResult = await requestSharedContactPhoneNumber(conversation, ctx, locale);
     if (!phoneResult) return;
 
     const { phoneNumber, ctx: phoneCtx } = phoneResult;
-    logger.info(`Extracted phone number: ${phoneNumber}`);
 
     if (ctx.session) {
       ctx.session.user_phone = phoneNumber;

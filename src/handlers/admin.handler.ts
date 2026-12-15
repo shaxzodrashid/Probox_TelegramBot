@@ -2,7 +2,6 @@ import {
     BotContext,
     FaqEditableField,
     PromotionEditableField,
-    PromotionPrizeEditableField,
 } from '../types/context';
 import { AdminService } from '../services/admin.service';
 import { ExportService } from '../services/export.service';
@@ -31,68 +30,39 @@ import {
 } from '../keyboards/branch.keyboards';
 import { getMainKeyboardByLocale } from '../keyboards';
 import {
-    ADMIN_PRIZE_BACK_TO_LIST_CALLBACK,
-    ADMIN_PRIZE_CREATE_CALLBACK,
-    ADMIN_PRIZE_DELETE_CALLBACK_PREFIX,
-    ADMIN_PRIZE_DETAIL_CALLBACK_PREFIX,
-    ADMIN_PRIZE_EDIT_CALLBACK_PREFIX,
-    ADMIN_PRIZE_IMAGE_REMOVE_CALLBACK_PREFIX,
-    ADMIN_PRIZE_PAGE_CALLBACK_PREFIX,
-    ADMIN_PRIZE_TOGGLE_CALLBACK_PREFIX,
     ADMIN_PROMOTION_ARCHIVE_CALLBACK_PREFIX,
     ADMIN_PROMOTION_DETAIL_CALLBACK_PREFIX,
     ADMIN_PROMOTION_IMAGE_REMOVE_CALLBACK_PREFIX,
     ADMIN_PROMOTION_PAGE_CALLBACK_PREFIX,
     ADMIN_PROMOTION_TOGGLE_CALLBACK_PREFIX,
-    ADMIN_PROMOTION_ASSIGN_COUPONS_TOGGLE_CALLBACK_PREFIX,
-    ADMIN_WINNER_PRIZE_SELECT_CALLBACK_PREFIX,
-    ADMIN_COUPON_EXPORT_CALLBACK_PREFIX,
-    getAdminCouponExportModeKeyboard,
-    getAdminMissingPrizeKeyboard,
 } from '../keyboards/campaign.keyboards';
-import { CouponExportService } from '../services/coupon/coupon-export.service';
-import { CouponExportMode, CouponService } from '../services/coupon/coupon.service';
-import { BotNotificationService } from '../services/bot-notification.service';
 import { MessageTemplateService } from '../services/message-template.service';
-import { minioService } from '../services/minio.service';
 import { i18n } from '../i18n';
 import { logger } from '../utils/logger';
 import { isCallbackQueryExpiredError, isMessageToDeleteNotFoundError } from '../utils/telegram/telegram-errors';
 import { formatUzPhone } from '../utils/uz-phone.util';
 import { formatBranchDetails } from '../utils/branch.util';
 import {
-    showAdminPrizeDetailCard,
-    showAdminPrizesList,
     showAdminPromotionDetailCard,
     showAdminPromotionsList,
-    showAdminWinnerPrizeSelection,
 } from '../conversations/admin-campaign.conversation';
 import {
     showAdminTemplateDetailCard,
     showAdminTemplatesList,
 } from '../conversations/admin-template.conversation';
 import {
-    ADMIN_TEMPLATE_BACK_TO_LIST_CALLBACK,
-    ADMIN_TEMPLATE_CREATE_CALLBACK,
     ADMIN_TEMPLATE_DETAIL_CALLBACK_PREFIX,
     ADMIN_TEMPLATE_DELETE_CALLBACK_PREFIX,
-    ADMIN_TEMPLATE_EDIT_CALLBACK_PREFIX,
-    ADMIN_TEMPLATE_PAGE_CALLBACK_PREFIX,
     ADMIN_TEMPLATE_TOGGLE_CALLBACK_PREFIX,
-    getAdminMissingTemplateKeyboard
 } from '../keyboards/template.keyboards';
 import { MessageTemplateEditableField } from '../types/context';
 import { escapeHtml } from '../utils/telegram/telegram-rich-text.util';
 import {
-    ADMIN_FAQ_BACK_CALLBACK,
-    ADMIN_FAQ_BACK_TO_LIST_CALLBACK,
-    ADMIN_FAQ_CREATE_CALLBACK,
     ADMIN_FAQ_DELETE_CALLBACK_PREFIX,
     ADMIN_FAQ_DELETE_CANCEL_CALLBACK_PREFIX,
     ADMIN_FAQ_DELETE_CONFIRM_CALLBACK_PREFIX,
     ADMIN_FAQ_DETAIL_CALLBACK_PREFIX,
     ADMIN_FAQ_PAGE_CALLBACK_PREFIX,
-    ADMIN_FAQ_RESUME_CALLBACK,
     getAdminFaqDeleteConfirmKeyboard,
     getAdminFaqDetailKeyboard,
     getAdminFaqListKeyboard,
@@ -131,6 +101,18 @@ const requireAdmin = async (ctx: BotContext): Promise<boolean> => {
 const getLocale = (ctx: BotContext): string => {
     return ctx.session?.__language_code || 'uz';
 };
+
+const adminAction = (name: string, action: (ctx: BotContext, locale: string) => Promise<void>) =>
+    async (ctx: BotContext) => {
+        if (!await requireAdmin(ctx)) return;
+        const locale = getLocale(ctx);
+        try {
+            await action(ctx, locale);
+        } catch (error) {
+            logger.error(`Error in ${name}:`, error);
+            await ctx.reply(i18n.t(locale, 'admin_error'));
+        }
+    };
 
 const cleanupCallbackMessage = async (ctx: BotContext) => {
     if (!ctx.callbackQuery) {
@@ -408,62 +390,34 @@ export const showAdminFaqDetailCard = async (
 /**
  * Admin panel menu handler
  */
-export const adminMenuHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-
-        await ctx.reply(
-            i18n.t(locale, 'admin_menu_header'),
-            { reply_markup: getAdminMenuKeyboard(locale) }
-        );
-    } catch (error) {
-        logger.error('Error in adminMenuHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
+export const adminMenuHandler = adminAction('adminMenuHandler', async (ctx, locale) => {
+    await ctx.reply(
+        i18n.t(locale, 'admin_menu_header'),
+        { reply_markup: getAdminMenuKeyboard(locale) }
+    );
+});
 
 /**
  * Admin users list handler
  */
-export const adminUsersHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminUsersHandler = adminAction('adminUsersHandler', async (ctx, locale) => {
+    const page = 1;
 
-        const locale = getLocale(ctx);
-        const page = 1;
-
-        await showUsersList(ctx, page, locale);
-    } catch (error) {
-        logger.error('Error in adminUsersHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
+    await showUsersList(ctx, page, locale);
+});
 
 /**
  * Admin users pagination handler
  */
-export const adminUsersPaginationHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminUsersPaginationHandler = adminAction('adminUsersPaginationHandler', async (ctx, locale) => {
+    const callbackData = ctx.callbackQuery?.data || '';
+    const page = parseInt(callbackData.split(':')[1], 10) || 1;
 
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const page = parseInt(callbackData.split(':')[1], 10) || 1;
-
-        await ctx.answerCallbackQuery().catch((err) => {
-            if (!isCallbackQueryExpiredError(err)) throw err;
-        });
-        await showUsersList(ctx, page, locale, true);
-    } catch (error) {
-        logger.error('Error in adminUsersPaginationHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
+    await ctx.answerCallbackQuery().catch((err) => {
+        if (!isCallbackQueryExpiredError(err)) throw err;
+    });
+    await showUsersList(ctx, page, locale, true);
+});
 
 /**
  * Show users list with pagination
@@ -556,253 +510,152 @@ const showBranchesList = async (
 /**
  * Admin user detail handler
  */
-export const adminUserDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminUserDetailHandler = adminAction('adminUserDetailHandler', async (ctx, locale) => {
+    const callbackData = ctx.callbackQuery?.data || '';
+    const telegramId = parseInt(callbackData.split(':')[1], 10);
 
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const telegramId = parseInt(callbackData.split(':')[1], 10);
+    await ctx.answerCallbackQuery().catch((err) => {
+        if (!isCallbackQueryExpiredError(err)) throw err;
+    });
 
-        await ctx.answerCallbackQuery().catch((err) => {
+    const user = await AdminService.getUserDetails(telegramId);
+
+    if (!user) {
+        await ctx.reply(i18n.t(locale, 'admin_user_not_found'));
+        return;
+    }
+
+    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'Unknown';
+
+    let message = `${i18n.t(locale, 'admin_user_detail_header')}\n\n`;
+    message += `👤 <b>${escapeHtml(name)}</b>\n`;
+    message += `🆔 Telegram: <code>${escapeHtml(user.telegram_id.toString())}</code>\n`;
+    message += `📱 ${i18n.t(locale, 'admin_phone')}: ${escapeHtml(formatUzPhone(user.phone_number))}\n`;
+    message += `💼 SAP: ${escapeHtml(user.sap_card_code || '-')}\n`;
+    message += `🌐 ${i18n.t(locale, 'admin_language')}: ${escapeHtml(user.language_code?.toUpperCase() || 'UZ')}\n`;
+    message += `👑 ${i18n.t(locale, 'admin_is_admin')}: ${user.is_admin ? i18n.t(locale, 'admin_yes') : i18n.t(locale, 'admin_no')}\n`;
+    message += `🚫 ${i18n.t(locale, 'admin_support_banned')}: ${user.is_support_banned ? i18n.t(locale, 'admin_yes') : i18n.t(locale, 'admin_no')}\n`;
+    message += `📅 ${i18n.t(locale, 'admin_registered')}: ${new Date(user.created_at).toLocaleDateString('uz-UZ')}\n`;
+
+    const keyboard = getAdminUserDetailKeyboard(
+        telegramId,
+        user.is_support_banned || false,
+        locale
+    );
+
+    await ctx.editMessageText(message, {
+        reply_markup: keyboard,
+        parse_mode: 'HTML',
+    }).catch((err) => {
+        if (!isMessageToDeleteNotFoundError(err)) throw err;
+    });
+});
+
+const changeSupportBan = (banned: boolean) => async (ctx: BotContext) => {
+    if (!await requireAdmin(ctx)) return;
+    const locale = getLocale(ctx);
+    const alert = (key: string) =>
+        ctx.answerCallbackQuery({ text: i18n.t(locale, key), show_alert: true }).catch((err) => {
             if (!isCallbackQueryExpiredError(err)) throw err;
         });
-
-        const user = await AdminService.getUserDetails(telegramId);
-
-        if (!user) {
-            await ctx.reply(i18n.t(locale, 'admin_user_not_found'));
+    try {
+        const id = Number(ctx.callbackQuery?.data?.split(':')[1]);
+        if (!await AdminService.banUserFromSupport(id, banned)) {
+            await alert('admin_action_failed');
             return;
         }
-
-        const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'Unknown';
-
-        let message = `${i18n.t(locale, 'admin_user_detail_header')}\n\n`;
-        message += `👤 <b>${escapeHtml(name)}</b>\n`;
-        message += `🆔 Telegram: <code>${escapeHtml(user.telegram_id.toString())}</code>\n`;
-        message += `📱 ${i18n.t(locale, 'admin_phone')}: ${escapeHtml(formatUzPhone(user.phone_number))}\n`;
-        message += `💼 SAP: ${escapeHtml(user.sap_card_code || '-')}\n`;
-        message += `🌐 ${i18n.t(locale, 'admin_language')}: ${escapeHtml(user.language_code?.toUpperCase() || 'UZ')}\n`;
-        message += `👑 ${i18n.t(locale, 'admin_is_admin')}: ${user.is_admin ? i18n.t(locale, 'admin_yes') : i18n.t(locale, 'admin_no')}\n`;
-        message += `🚫 ${i18n.t(locale, 'admin_support_banned')}: ${user.is_support_banned ? i18n.t(locale, 'admin_yes') : i18n.t(locale, 'admin_no')}\n`;
-        message += `📅 ${i18n.t(locale, 'admin_registered')}: ${new Date(user.created_at).toLocaleDateString('uz-UZ')}\n`;
-
-        const keyboard = getAdminUserDetailKeyboard(
-            telegramId,
-            user.is_support_banned || false,
-            locale
-        );
-
-        await ctx.editMessageText(message, {
-            reply_markup: keyboard,
-            parse_mode: 'HTML',
-        }).catch((err) => {
-            if (!isMessageToDeleteNotFoundError(err)) throw err;
-        });
+        await alert(banned ? 'admin_user_blocked' : 'admin_user_unblocked');
+        await adminUserDetailHandler(ctx);
     } catch (error) {
-        logger.error('Error in adminUserDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
+        logger.error('Support ban update failed', error);
+        await alert('admin_error');
     }
 };
 
-/**
- * Block user from support handler
- */
-export const adminBlockSupportHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const telegramId = parseInt(callbackData.split(':')[1], 10);
-
-        // await ctx.answerCallbackQuery(); // Moved inside try allows better error handling if parsing fails? No, parsing is safe enough.
-
-        const result = await AdminService.banUserFromSupport(telegramId, true);
-
-        if (result) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_user_blocked'), show_alert: true }).catch((err) => {
-                if (!isCallbackQueryExpiredError(err)) throw err;
-            });
-            // Refresh the user detail view
-            await adminUserDetailHandler(ctx);
-        } else {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_action_failed'), show_alert: true }).catch((err) => {
-                if (!isCallbackQueryExpiredError(err)) throw err;
-            });
-        }
-    } catch (error) {
-        logger.error('Error in adminBlockSupportHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch((err) => {
-            if (!isCallbackQueryExpiredError(err)) throw err;
-        });
-    }
-};
-
-/**
- * Unblock user from support handler
- */
-export const adminUnblockSupportHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const telegramId = parseInt(callbackData.split(':')[1], 10);
-
-        // await ctx.answerCallbackQuery();
-
-        const result = await AdminService.banUserFromSupport(telegramId, false);
-
-        if (result) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_user_unblocked'), show_alert: true }).catch((err) => {
-                if (!isCallbackQueryExpiredError(err)) throw err;
-            });
-            // Refresh the user detail view
-            await adminUserDetailHandler(ctx);
-        } else {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_action_failed'), show_alert: true }).catch((err) => {
-                if (!isCallbackQueryExpiredError(err)) throw err;
-            });
-        }
-    } catch (error) {
-        logger.error('Error in adminUnblockSupportHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch((err) => {
-            if (!isCallbackQueryExpiredError(err)) throw err;
-        });
-    }
-};
+export const adminBlockSupportHandler = changeSupportBan(true);
+export const adminUnblockSupportHandler = changeSupportBan(false);
 
 /**
  * Admin statistics handler
  */
-export const adminStatsHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminStatsHandler = adminAction('adminStatsHandler', async (ctx, locale) => {
+    const userStats = await AdminService.getUserStats();
+    const ticketStats = await SupportService.getTicketStats();
 
-        const locale = getLocale(ctx);
+    let message = `${i18n.t(locale, 'admin_stats_header')}\n\n`;
 
-        const userStats = await AdminService.getUserStats();
-        const ticketStats = await SupportService.getTicketStats();
+    // User statistics
+    message += `📊 <b>${i18n.t(locale, 'admin_stats_users')}</b>\n`;
+    message += `├ ${i18n.t(locale, 'admin_stats_total')}: ${userStats.total}\n`;
+    message += `├ ${i18n.t(locale, 'admin_stats_admins')}: ${userStats.admins}\n`;
+    message += `├ ${i18n.t(locale, 'admin_stats_with_sap')}: ${userStats.withSapCode}\n`;
+    message += `└ ${i18n.t(locale, 'admin_stats_support_banned')}: ${userStats.supportBanned}\n\n`;
 
-        let message = `${i18n.t(locale, 'admin_stats_header')}\n\n`;
+    // Ticket statistics
+    message += `🎫 <b>${i18n.t(locale, 'admin_stats_tickets')}</b>\n`;
+    message += `├ ${i18n.t(locale, 'admin_stats_total')}: ${ticketStats.total}\n`;
+    message += `├ 🔵 ${i18n.t(locale, 'admin_stats_open')}: ${ticketStats.open}\n`;
+    message += `├ 🟢 ${i18n.t(locale, 'admin_stats_replied')}: ${ticketStats.replied}\n`;
+    message += `└ ⚫ ${i18n.t(locale, 'admin_stats_closed')}: ${ticketStats.closed}\n`;
 
-        // User statistics
-        message += `📊 <b>${i18n.t(locale, 'admin_stats_users')}</b>\n`;
-        message += `├ ${i18n.t(locale, 'admin_stats_total')}: ${userStats.total}\n`;
-        message += `├ ${i18n.t(locale, 'admin_stats_admins')}: ${userStats.admins}\n`;
-        message += `├ ${i18n.t(locale, 'admin_stats_with_sap')}: ${userStats.withSapCode}\n`;
-        message += `└ ${i18n.t(locale, 'admin_stats_support_banned')}: ${userStats.supportBanned}\n\n`;
+    await ctx.reply(message, { parse_mode: 'HTML' });
+});
 
-        // Ticket statistics
-        message += `🎫 <b>${i18n.t(locale, 'admin_stats_tickets')}</b>\n`;
-        message += `├ ${i18n.t(locale, 'admin_stats_total')}: ${ticketStats.total}\n`;
-        message += `├ 🔵 ${i18n.t(locale, 'admin_stats_open')}: ${ticketStats.open}\n`;
-        message += `├ 🟢 ${i18n.t(locale, 'admin_stats_replied')}: ${ticketStats.replied}\n`;
-        message += `└ ⚫ ${i18n.t(locale, 'admin_stats_closed')}: ${ticketStats.closed}\n`;
-
-        await ctx.reply(message, { parse_mode: 'HTML' });
-    } catch (error) {
-        logger.error('Error in adminStatsHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminBranchesHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-
-        if (ctx.callbackQuery) {
-            await ctx.answerCallbackQuery();
-        }
-
-        await showBranchesList(ctx, locale, Boolean(ctx.callbackQuery));
-    } catch (error) {
-        logger.error('Error in adminBranchesHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminBranchDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const branchId = callbackData.split(':')[1];
-
+export const adminBranchesHandler = adminAction('adminBranchesHandler', async (ctx, locale) => {
+    if (ctx.callbackQuery) {
         await ctx.answerCallbackQuery();
-
-        const branch = await BranchService.getById(branchId);
-
-        if (!branch) {
-            await ctx.reply(i18n.t(locale, 'admin_branch_not_found'));
-            return;
-        }
-
-        await ctx.editMessageText(
-            `${i18n.t(locale, 'admin_branch_detail_header')}\n\n${formatBranchDetails(branch, locale, { includeStatus: true })}`,
-            { reply_markup: getAdminBranchDetailKeyboard(branch.id, branch.is_active, locale) }
-        );
-    } catch (error) {
-        logger.error('Error in adminBranchDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
     }
-};
 
-export const adminBranchCreateHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+    await showBranchesList(ctx, locale, Boolean(ctx.callbackQuery));
+});
 
-        if (ctx.callbackQuery) {
-            await ctx.answerCallbackQuery();
-            await ctx.deleteMessage().catch(() => { });
-        }
+export const adminBranchDetailHandler = adminAction('adminBranchDetailHandler', async (ctx, locale) => {
+    const callbackData = ctx.callbackQuery?.data || '';
+    const branchId = callbackData.split(':')[1];
 
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminAddBranchConversation');
-    } catch (error) {
-        logger.error('Error in adminBranchCreateHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
+    await ctx.answerCallbackQuery();
+
+    const branch = await BranchService.getById(branchId);
+
+    if (!branch) {
+        await ctx.reply(i18n.t(locale, 'admin_branch_not_found'));
+        return;
     }
-};
 
-export const adminBranchDeactivateConfirmHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+    await ctx.editMessageText(
+        `${i18n.t(locale, 'admin_branch_detail_header')}\n\n${formatBranchDetails(branch, locale, { includeStatus: true })}`,
+        { reply_markup: getAdminBranchDetailKeyboard(branch.id, branch.is_active, locale) }
+    );
+});
 
-        const locale = getLocale(ctx);
-        const callbackData = ctx.callbackQuery?.data || '';
-        const branchId = callbackData.split(':')[1];
-
+export const adminBranchCreateHandler = adminAction('adminBranchCreateHandler', async (ctx) => {
+    if (ctx.callbackQuery) {
         await ctx.answerCallbackQuery();
-
-        const branch = await BranchService.getById(branchId);
-
-        if (!branch) {
-            await ctx.reply(i18n.t(locale, 'admin_branch_not_found'));
-            return;
-        }
-
-        await ctx.editMessageText(
-            i18n.t(locale, 'admin_branch_deactivate_confirm', { name: branch.name }),
-            { reply_markup: getAdminBranchDeactivateConfirmKeyboard(branch.id, locale) }
-        );
-    } catch (error) {
-        logger.error('Error in adminBranchDeactivateConfirmHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
+        await ctx.deleteMessage().catch(() => { });
     }
-};
+
+    await ctx.conversation.exitAll();
+    await ctx.conversation.enter('adminAddBranchConversation');
+});
+
+export const adminBranchDeactivateConfirmHandler = adminAction('adminBranchDeactivateConfirmHandler', async (ctx, locale) => {
+    const callbackData = ctx.callbackQuery?.data || '';
+    const branchId = callbackData.split(':')[1];
+
+    await ctx.answerCallbackQuery();
+
+    const branch = await BranchService.getById(branchId);
+
+    if (!branch) {
+        await ctx.reply(i18n.t(locale, 'admin_branch_not_found'));
+        return;
+    }
+
+    await ctx.editMessageText(
+        i18n.t(locale, 'admin_branch_deactivate_confirm', { name: branch.name }),
+        { reply_markup: getAdminBranchDeactivateConfirmKeyboard(branch.id, locale) }
+    );
+});
 
 export const adminBranchDeactivateHandler = async (ctx: BotContext) => {
     try {
@@ -850,944 +703,253 @@ export const adminExportHandler = async (ctx: BotContext) => {
         // Send "generating" message
         const statusMsg = await ctx.reply(i18n.t(locale, 'admin_export_generating'));
 
-        // Generate Excel
-        const buffer = await ExportService.exportUsersToExcel();
-
-        // Delete status message
-        await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id).catch((err) => {
-            if (!isMessageToDeleteNotFoundError(err)) throw err;
-        });
-
-        // Send file
-        const fileName = `users_${new Date().toISOString().split('T')[0]}.xlsx`;
-
-        await ctx.replyWithDocument(
-            new InputFile(buffer, fileName),
-            {
+        await ExportService.exportUsersToExcel(async (path) => {
+            await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id).catch((err) => {
+                if (!isMessageToDeleteNotFoundError(err)) throw err;
+            });
+            const fileName = `users_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            await ctx.replyWithDocument(new InputFile(path, fileName), {
                 caption: i18n.t(locale, 'admin_export_ready'),
-            }
-        );
+            });
+        });
 
         logger.info(`Admin ${adminId} exported users to Excel`);
 
     } catch (error) {
         logger.error('Export error:', error);
-        const locale = getLocale(ctx); // Re-fetch locale or pass it in? It is available in scope.
-        await ctx.reply(i18n.t(locale, 'admin_export_error'));
-    }
-};
-
-export const adminCampaignPromotionsHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        ctx.session.adminPromotionListPage = 1;
-        await showAdminPromotionsList(ctx, locale, 1);
-    } catch (error) {
-        logger.error('Error in adminCampaignPromotionsHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionPageHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const page = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_PAGE_CALLBACK_PREFIX.length) || 1) || 1;
-        await cleanupCallbackMessage(ctx);
-        await showAdminPromotionsList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminPromotionPageHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_DETAIL_CALLBACK_PREFIX.length) || 0);
-        await cleanupCallbackMessage(ctx);
-        await showAdminPromotionDetailCard(ctx, locale, promotionId);
-    } catch (error) {
-        logger.error('Error in adminPromotionDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionBackToListHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const page = ctx.session.adminPromotionListPage || 1;
-        await cleanupCallbackMessage(ctx);
-        await showAdminPromotionsList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminPromotionBackToListHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionCreateHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminPromotionCreateConversation');
-    } catch (error) {
-        logger.error('Error in adminPromotionCreateHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionEditHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const parts = ctx.callbackQuery?.data?.split(':') || [];
-        const promotionId = Number(parts[1] || 0);
-        const field = parts[2];
-
-        if (!promotionId || !field) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        ctx.session.adminPromotionEditTarget = {
-            promotionId,
-            field: field as PromotionEditableField,
-        };
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminPromotionEditConversation');
-    } catch (error) {
-        logger.error('Error in adminPromotionEditHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionToggleHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_TOGGLE_CALLBACK_PREFIX.length) || 0);
-        const promotion = await PromotionService.getPromotionForAdmin(promotionId);
-
-        if (!promotion) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'campaign_promotion_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        await PromotionService.setPromotionActiveState(promotionId, !promotion.is_active);
-        await ctx.reply(i18n.t(locale, 'admin_campaign_status_updated'));
-        await showAdminPromotionDetailCard(ctx, locale, promotionId);
-    } catch (error) {
-        logger.error('Error in adminPromotionToggleHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionAssignCouponsToggleHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_ASSIGN_COUPONS_TOGGLE_CALLBACK_PREFIX.length) || 0);
-        const promotion = await PromotionService.getPromotionForAdmin(promotionId);
-
-        if (!promotion) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'campaign_promotion_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        await PromotionService.setPromotionAssignCouponsState(promotionId, !promotion.assign_coupons);
-        await ctx.reply(i18n.t(locale, 'admin_campaign_assign_coupons_status_updated'));
-        await showAdminPromotionDetailCard(ctx, locale, promotionId);
-    } catch (error) {
-        logger.error('Error in adminPromotionAssignCouponsToggleHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionArchiveHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_ARCHIVE_CALLBACK_PREFIX.length) || 0);
-        const archived = await PromotionService.archivePromotion(promotionId);
-
-        await cleanupCallbackMessage(ctx);
-
-        if (!archived) {
-            await ctx.reply(i18n.t(locale, 'campaign_promotion_not_found'), {
-                reply_markup: getAdminMenuKeyboard(locale),
-            });
-            return;
-        }
-
-        await ctx.reply(i18n.t(locale, 'admin_campaign_promotion_archived'));
-        await showAdminPromotionsList(ctx, locale, ctx.session.adminPromotionListPage || 1);
-    } catch (error) {
-        logger.error('Error in adminPromotionArchiveHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPromotionImageRemoveHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_IMAGE_REMOVE_CALLBACK_PREFIX.length) || 0);
-        const updated = await PromotionService.removePromotionImage(promotionId);
-
-        await cleanupCallbackMessage(ctx);
-
-        if (!updated) {
-            await ctx.reply(i18n.t(locale, 'campaign_promotion_not_found'), {
-                reply_markup: getAdminMenuKeyboard(locale),
-            });
-            return;
-        }
-
-        await ctx.reply(i18n.t(locale, 'admin_campaign_image_removed'));
-        await showAdminPromotionDetailCard(ctx, locale, promotionId);
-    } catch (error) {
-        logger.error('Error in adminPromotionImageRemoveHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminCampaignPrizesHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        ctx.session.adminPrizeListPage = 1;
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await showAdminPrizesList(ctx, locale, 1);
-    } catch (error) {
-        logger.error('Error in adminCampaignPrizesHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizePageHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const page = Number(ctx.callbackQuery?.data?.slice(ADMIN_PRIZE_PAGE_CALLBACK_PREFIX.length) || 1) || 1;
-        await cleanupCallbackMessage(ctx);
-        await showAdminPrizesList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminPrizePageHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const prizeId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PRIZE_DETAIL_CALLBACK_PREFIX.length) || 0);
-        await cleanupCallbackMessage(ctx);
-        await showAdminPrizeDetailCard(ctx, locale, prizeId);
-    } catch (error) {
-        logger.error('Error in adminPrizeDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeBackToListHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const page = ctx.session.adminPrizeListPage || 1;
-        await cleanupCallbackMessage(ctx);
-        await showAdminPrizesList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminPrizeBackToListHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeCreateHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminPrizeCreateConversation');
-    } catch (error) {
-        logger.error('Error in adminPrizeCreateHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeEditHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const parts = ctx.callbackQuery?.data?.split(':') || [];
-        const prizeId = Number(parts[1] || 0);
-        const field = parts[2];
-
-        if (!prizeId || !field) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        ctx.session.adminPrizeEditTarget = {
-            prizeId,
-            field: field as PromotionPrizeEditableField,
-        };
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminPrizeEditConversation');
-    } catch (error) {
-        logger.error('Error in adminPrizeEditHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeToggleHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const prizeId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PRIZE_TOGGLE_CALLBACK_PREFIX.length) || 0);
-        const prize = await PromotionService.getPrizeById(prizeId);
-
-        if (!prize) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_campaign_prize_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        await PromotionService.setPrizeActiveState(prizeId, !prize.is_active);
-        await ctx.reply(i18n.t(locale, 'admin_campaign_prize_status_updated'));
-        await showAdminPrizeDetailCard(ctx, locale, prizeId);
-    } catch (error) {
-        logger.error('Error in adminPrizeToggleHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeDeleteHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const prizeId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PRIZE_DELETE_CALLBACK_PREFIX.length) || 0);
-        const deleted = await PromotionService.deletePrize(prizeId);
-        await cleanupCallbackMessage(ctx);
-
-        if (deleted) {
-            await ctx.reply(i18n.t(locale, 'admin_campaign_prize_deleted'));
-        } else {
-            await ctx.reply(i18n.t(locale, 'admin_campaign_prize_not_found'));
-        }
-
-        await showAdminPrizesList(ctx, locale, ctx.session.adminPrizeListPage || 1);
-    } catch (error) {
-        logger.error('Error in adminPrizeDeleteHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminPrizeImageRemoveHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const prizeId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PRIZE_IMAGE_REMOVE_CALLBACK_PREFIX.length) || 0);
-        const updated = await PromotionService.removePrizeImage(prizeId);
-
-        await cleanupCallbackMessage(ctx);
-
-        if (!updated) {
-            await ctx.reply(i18n.t(locale, 'admin_campaign_prize_not_found'), {
-                reply_markup: getAdminMenuKeyboard(locale),
-            });
-            return;
-        }
-
-        await ctx.reply(i18n.t(locale, 'admin_campaign_image_removed'));
-        await showAdminPrizeDetailCard(ctx, locale, prizeId);
-    } catch (error) {
-        logger.error('Error in adminPrizeImageRemoveHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminCampaignTemplatesHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await showAdminTemplatesList(ctx, locale);
-    } catch (error) {
-        logger.error('Error in adminCampaignTemplatesHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_DETAIL_CALLBACK_PREFIX.length) || 0);
-        await cleanupCallbackMessage(ctx);
-        await showAdminTemplateDetailCard(ctx, locale, templateId);
-    } catch (error) {
-        logger.error('Error in adminTemplateDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateBackToListHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        await cleanupCallbackMessage(ctx);
-        await showAdminTemplatesList(ctx, locale);
-    } catch (error) {
-        logger.error('Error in adminTemplateBackToListHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateCreateHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminTemplateCreateConversation');
-    } catch (error) {
-        logger.error('Error in adminTemplateCreateHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateEditHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const parts = ctx.callbackQuery?.data?.split(':') || [];
-        const templateId = Number(parts[1] || 0);
-        const field = parts[2];
-
-        if (!templateId || !field) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        ctx.session.adminTemplateEditTarget = {
-            templateId,
-            field: field as MessageTemplateEditableField,
-        };
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminTemplateEditConversation');
-    } catch (error) {
-        logger.error('Error in adminTemplateEditHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateToggleHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_TOGGLE_CALLBACK_PREFIX.length) || 0);
-        const template = await MessageTemplateService.getById(templateId);
-
-        if (!template) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        await MessageTemplateService.setTemplateActiveState(templateId, !template.is_active);
-        await ctx.reply(i18n.t(locale, 'admin_template_status_updated'));
-        await showAdminTemplateDetailCard(ctx, locale, templateId);
-    } catch (error) {
-        logger.error('Error in adminTemplateToggleHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplateDeleteHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_DELETE_CALLBACK_PREFIX.length) || 0);
-        
-        const deleted = await MessageTemplateService.delete(templateId);
-        await cleanupCallbackMessage(ctx);
-
-        if (deleted) {
-            await ctx.reply(i18n.t(locale, 'admin_template_deleted'));
-        } else {
-             await ctx.reply(i18n.t(locale, 'admin_error'));
-        }
-        
-        await showAdminTemplatesList(ctx, locale);
-    } catch (error) {
-        logger.error('Error in adminTemplateDeleteHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminTemplatePageHandler = async (ctx: BotContext) => {
-     // For now just refresh, but we could implement actual paging if templates list is long
-     return adminCampaignTemplatesHandler(ctx);
-};
-
-export const adminCampaignCouponSearchHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        await ctx.conversation.enter('adminCouponSearchConversation');
-    } catch (error) {
-        logger.error('Error in adminCampaignCouponSearchHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminCampaignCouponExportHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_campaign_coupon_export_choose_mode'), {
-            reply_markup: getAdminCouponExportModeKeyboard(locale),
-        });
-    } catch (error) {
-        logger.error('Error in adminCampaignCouponExportHandler:', error);
         const locale = getLocale(ctx);
         await ctx.reply(i18n.t(locale, 'admin_export_error'));
     }
 };
 
-export const adminCampaignCouponExportModeHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const mode = ctx.callbackQuery?.data?.slice(ADMIN_COUPON_EXPORT_CALLBACK_PREFIX.length) as CouponExportMode | undefined;
-
-        if (mode !== 'all' && mode !== 'registered') {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        const statusMsg = await ctx.reply(i18n.t(locale, 'admin_export_generating'));
-        const buffer = await CouponExportService.exportCouponsToExcel(mode);
-
-        await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id).catch(() => undefined);
-
-        await ctx.replyWithDocument(new InputFile(buffer, `coupons_${new Date().toISOString().slice(0, 10)}.xlsx`), {
-            caption: i18n.t(
-                locale,
-                mode === 'registered'
-                    ? 'admin_campaign_coupon_export_registered_ready'
-                    : 'admin_campaign_coupon_export_all_ready',
-            ),
-        });
-    } catch (error) {
-        logger.error('Error in adminCampaignCouponExportModeHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_export_error'));
-    }
-};
-
-export const adminFaqSectionHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await showAdminFaqList(ctx, locale, 1);
-    } catch (error) {
-        logger.error('Error in adminFaqSectionHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqPageHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const page = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_PAGE_CALLBACK_PREFIX.length) || 1) || 1;
-
-        await cleanupCallbackMessage(ctx);
-        await showAdminFaqList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminFaqPageHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DETAIL_CALLBACK_PREFIX.length) || 0);
-
-        await cleanupCallbackMessage(ctx);
-        await showAdminFaqDetailCard(ctx, locale, faqId);
-    } catch (error) {
-        logger.error('Error in adminFaqDetailHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqBackToListHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-
-        await cleanupCallbackMessage(ctx);
-        await showAdminFaqList(ctx, locale, ctx.session.adminFaqListPage || 1);
-    } catch (error) {
-        logger.error('Error in adminFaqBackToListHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqCreateHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminFaqCreateConversation');
-    } catch (error) {
-        logger.error('Error in adminFaqCreateHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqResumeHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const draft = await FaqService.getLockedDraftForAdmin(ctx.from!.id);
-        if (!draft) {
-            await ctx.reply(i18n.t(locale, 'admin_faq_no_draft_to_resume'), {
-                reply_markup: getAdminMenuKeyboard(locale),
-            });
-            return;
-        }
-
-        if (ctx.callbackQuery) {
-            await cleanupCallbackMessage(ctx);
-        }
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminFaqCreateConversation');
-    } catch (error) {
-        logger.error('Error in adminFaqResumeHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqEditHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const parts = ctx.callbackQuery?.data?.split(':') || [];
-        const faqId = Number(parts[1] || 0);
-        const field = parts[2];
-
-        if (!faqId || !field) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        ctx.session.adminFaqEditTarget = {
-            faqId,
-            field: field as FaqEditableField,
-        };
-
-        await ctx.conversation.exitAll();
-        await ctx.conversation.enter('adminFaqEditConversation');
-    } catch (error) {
-        logger.error('Error in adminFaqEditHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqDeleteHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CALLBACK_PREFIX.length) || 0);
-        const faq = await FaqService.getPublishedFaqById(faqId);
-
-        if (!faq) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_faq_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        await ctx.reply(
-            i18n.t(locale, 'admin_faq_delete_confirm_text', {
-                question: escapeHtml(getFaqQuestionByLocale(faq, locale)),
-            }),
-            {
-                reply_markup: getAdminFaqDeleteConfirmKeyboard(faq.id, locale),
-            },
-        );
-    } catch (error) {
-        logger.error('Error in adminFaqDeleteHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqDeleteConfirmHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CONFIRM_CALLBACK_PREFIX.length) || 0);
-        const deleted = await FaqService.deletePublishedFaq(faqId);
-
-        await cleanupCallbackMessage(ctx);
-        await ctx.reply(deleted ? i18n.t(locale, 'admin_faq_deleted') : i18n.t(locale, 'admin_faq_not_found'));
-        await showAdminFaqList(ctx, locale, ctx.session.adminFaqListPage || 1);
-    } catch (error) {
-        logger.error('Error in adminFaqDeleteConfirmHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminFaqDeleteCancelHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CANCEL_CALLBACK_PREFIX.length) || 0);
-
-        await cleanupCallbackMessage(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_faq_delete_cancelled'));
-        await showAdminFaqDetailCard(ctx, locale, faqId);
-    } catch (error) {
-        logger.error('Error in adminFaqDeleteCancelHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminCouponMarkWinnerHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        const locale = getLocale(ctx);
-        const code = ctx.callbackQuery?.data?.split(':')[1] || '';
-        const coupon = await CouponService.findCouponByCode(code);
-        if (!coupon || coupon.status !== 'active') {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_campaign_coupon_not_found'), show_alert: true });
-            return;
-        }
-
-        const promotionId = coupon.promotion_id || undefined;
-        if (!promotionId) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_campaign_prize_not_found'), show_alert: true });
-            return;
-        }
-
-        const prizes = await PromotionService.listActivePrizesForPromotion(promotionId);
-
-        const winnerTemplate = await MessageTemplateService.getActiveTemplateByType('winner_notification');
-        if (!winnerTemplate) {
-            await cleanupCallbackMessage(ctx);
-            await ctx.reply(i18n.t(locale, 'admin_campaign_winner_template_missing'), {
-                reply_markup: getAdminMissingTemplateKeyboard(locale),
-            });
-            return;
-        }
-
-        if (prizes.length === 0) {
-            await cleanupCallbackMessage(ctx);
-            await ctx.reply(i18n.t(locale, 'admin_campaign_no_prizes_in_db'), {
-                reply_markup: getAdminMissingPrizeKeyboard(locale),
-            });
-            return;
-        }
-
-        await cleanupCallbackMessage(ctx);
-        ctx.session.adminWinnerCouponCode = code;
-        await showAdminWinnerPrizeSelection(ctx, locale, code, prizes);
-    } catch (error) {
-
-        logger.error('Error in adminCouponMarkWinnerHandler:', error);
-        const locale = getLocale(ctx);
+const adminConversation = (
+    name: string,
+    setTarget?: (ctx: BotContext, id: number, field: string) => void,
+) => adminAction(name, async (ctx, locale) => {
+    const [, id, field] = ctx.callbackQuery?.data?.split(':') || [];
+    if (setTarget && (!Number(id) || !field)) {
         await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
+        return;
     }
-};
+    await cleanupCallbackMessage(ctx);
+    setTarget?.(ctx, Number(id), field);
+    await ctx.conversation.exitAll();
+    await ctx.conversation.enter(name);
+});
 
-export const adminWinnerPrizeSelectHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminCampaignPromotionsHandler = adminAction('adminCampaignPromotionsHandler', async (ctx, locale) => {
+    ctx.session.adminPromotionListPage = 1;
+    await showAdminPromotionsList(ctx, locale, 1);
+});
 
-        const locale = getLocale(ctx);
-        const raw = ctx.callbackQuery?.data?.slice(ADMIN_WINNER_PRIZE_SELECT_CALLBACK_PREFIX.length) || '';
-        const separatorIndex = raw.lastIndexOf(':');
-        const code = separatorIndex >= 0 ? raw.slice(0, separatorIndex) : '';
-        const prizeId = Number(separatorIndex >= 0 ? raw.slice(separatorIndex + 1) : 0);
+export const adminPromotionPageHandler = adminAction('adminPromotionPageHandler', async (ctx, locale) => {
+    const page = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_PAGE_CALLBACK_PREFIX.length) || 1) || 1;
+    await cleanupCallbackMessage(ctx);
+    await showAdminPromotionsList(ctx, locale, page);
+});
 
-        if (!code || !prizeId) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
-            return;
-        }
+export const adminPromotionDetailHandler = adminAction('adminPromotionDetailHandler', async (ctx, locale) => {
+    const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_DETAIL_CALLBACK_PREFIX.length) || 0);
+    await cleanupCallbackMessage(ctx);
+    await showAdminPromotionDetailCard(ctx, locale, promotionId);
+});
 
-        const coupon = await CouponService.findCouponByCode(code);
-        const prize = await PromotionService.getPrizeById(prizeId);
+export const adminPromotionBackToListHandler = adminAction('adminPromotionBackToListHandler', async (ctx, locale) => {
+    const page = ctx.session.adminPromotionListPage || 1;
+    await cleanupCallbackMessage(ctx);
+    await showAdminPromotionsList(ctx, locale, page);
+});
 
-        if (!coupon || coupon.status !== 'active') {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_campaign_coupon_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
+export const adminPromotionCreateHandler = adminConversation('adminPromotionCreateConversation');
 
-        if (!prize || !prize.is_active || prize.promotion_id !== coupon.promotion_id) {
-            await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_campaign_prize_not_found'), show_alert: true }).catch(() => undefined);
-            return;
-        }
+export const adminPromotionEditHandler = adminConversation('adminPromotionEditConversation', (ctx, promotionId, field) => {
+    ctx.session.adminPromotionEditTarget = { promotionId, field: field as PromotionEditableField };
+});
 
-        const updated = await CouponService.markCouponAsWinner(code);
-        const user = await UserService.getUserByPhoneNumber(coupon.phone_number || '');
+export const adminPromotionToggleHandler = adminAction('adminPromotionToggleHandler', async (ctx, locale) => {
+    const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_TOGGLE_CALLBACK_PREFIX.length) || 0);
+    const promotion = await PromotionService.getPromotionForAdmin(promotionId);
 
-        await cleanupCallbackMessage(ctx);
+    if (!promotion) {
+        await ctx.answerCallbackQuery({ text: i18n.t(locale, 'campaign_promotion_not_found'), show_alert: true }).catch(() => undefined);
+        return;
+    }
 
-        if (updated && user) {
-            let prizePhoto: { buffer: Buffer; fileName?: string | null } | undefined;
+    await cleanupCallbackMessage(ctx);
+    await PromotionService.setPromotionActiveState(promotionId, !promotion.is_active);
+    await ctx.reply(i18n.t(locale, 'admin_campaign_status_updated'));
+    await showAdminPromotionDetailCard(ctx, locale, promotionId);
+});
 
-            if (prize.image_object_key) {
-                try {
-                    prizePhoto = {
-                        buffer: await minioService.getFileAsBuffer(prize.image_object_key),
-                        fileName: prize.image_file_name || `prize-${prize.id}.jpg`,
-                    };
-                } catch (error) {
-                    logger.error('Error loading winner prize image from MinIO:', error);
-                }
-            }
+export const adminPromotionArchiveHandler = adminAction('adminPromotionArchiveHandler', async (ctx, locale) => {
+    const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_ARCHIVE_CALLBACK_PREFIX.length) || 0);
+    const archived = await PromotionService.archivePromotion(promotionId);
 
-            await BotNotificationService.sendTemplateMessage({
-                user,
-                templateType: 'winner_notification',
-                placeholders: {
-                    customer_name: [coupon.first_name, coupon.last_name].filter(Boolean).join(' ') || 'Mijoz',
-                    coupon_code: code,
-                    prize_name: prize.title,
-                    referrer_name: '',
-                    product_name: '',
-                    payment_due_date: '',
-                },
-                couponId: updated.id,
-                dispatchType: 'winner_notification',
-                photo: prizePhoto,
-            });
-        }
+    await cleanupCallbackMessage(ctx);
 
-        ctx.session.adminWinnerCouponCode = undefined;
-        await ctx.reply(i18n.t(locale, 'admin_campaign_winner_marked'));
-    } catch (error) {
-        logger.error('Error in adminWinnerPrizeSelectHandler:', error);
-        const locale = getLocale(ctx);
+    if (!archived) {
+        await ctx.reply(i18n.t(locale, 'campaign_promotion_not_found'), {
+            reply_markup: getAdminMenuKeyboard(locale),
+        });
+        return;
+    }
+
+    await ctx.reply(i18n.t(locale, 'admin_campaign_promotion_archived'));
+    await showAdminPromotionsList(ctx, locale, ctx.session.adminPromotionListPage || 1);
+});
+
+export const adminPromotionImageRemoveHandler = adminAction('adminPromotionImageRemoveHandler', async (ctx, locale) => {
+    const promotionId = Number(ctx.callbackQuery?.data?.slice(ADMIN_PROMOTION_IMAGE_REMOVE_CALLBACK_PREFIX.length) || 0);
+    const updated = await PromotionService.removePromotionImage(promotionId);
+
+    await cleanupCallbackMessage(ctx);
+
+    if (!updated) {
+        await ctx.reply(i18n.t(locale, 'campaign_promotion_not_found'), {
+            reply_markup: getAdminMenuKeyboard(locale),
+        });
+        return;
+    }
+
+    await ctx.reply(i18n.t(locale, 'admin_campaign_image_removed'));
+    await showAdminPromotionDetailCard(ctx, locale, promotionId);
+});
+
+export const adminCampaignTemplatesHandler = adminAction('adminCampaignTemplatesHandler', async (ctx, locale) => {
+
+    await cleanupCallbackMessage(ctx);
+
+    await showAdminTemplatesList(ctx, locale);
+});
+
+export const adminTemplateDetailHandler = adminAction('adminTemplateDetailHandler', async (ctx, locale) => {
+    const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_DETAIL_CALLBACK_PREFIX.length) || 0);
+    await cleanupCallbackMessage(ctx);
+    await showAdminTemplateDetailCard(ctx, locale, templateId);
+});
+
+export const adminTemplateBackToListHandler = adminCampaignTemplatesHandler;
+
+export const adminTemplateCreateHandler = adminConversation('adminTemplateCreateConversation');
+
+export const adminTemplateEditHandler = adminConversation('adminTemplateEditConversation', (ctx, templateId, field) => {
+    ctx.session.adminTemplateEditTarget = { templateId, field: field as MessageTemplateEditableField };
+});
+
+export const adminTemplateToggleHandler = adminAction('adminTemplateToggleHandler', async (ctx, locale) => {
+    const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_TOGGLE_CALLBACK_PREFIX.length) || 0);
+    const template = await MessageTemplateService.getById(templateId);
+
+    if (!template) {
         await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_error'), show_alert: true }).catch(() => undefined);
+        return;
     }
-};
+
+    await cleanupCallbackMessage(ctx);
+    await MessageTemplateService.setTemplateActiveState(templateId, !template.is_active);
+    await ctx.reply(i18n.t(locale, 'admin_template_status_updated'));
+    await showAdminTemplateDetailCard(ctx, locale, templateId);
+});
+
+export const adminTemplateDeleteHandler = adminAction('adminTemplateDeleteHandler', async (ctx, locale) => {
+    const templateId = Number(ctx.callbackQuery?.data?.slice(ADMIN_TEMPLATE_DELETE_CALLBACK_PREFIX.length) || 0);
+
+    const deleted = await MessageTemplateService.delete(templateId);
+    await cleanupCallbackMessage(ctx);
+
+    if (deleted) {
+        await ctx.reply(i18n.t(locale, 'admin_template_deleted'));
+    } else {
+         await ctx.reply(i18n.t(locale, 'admin_error'));
+    }
+
+    await showAdminTemplatesList(ctx, locale);
+});
+
+export const adminTemplatePageHandler = adminCampaignTemplatesHandler;
+
+export const adminFaqSectionHandler = adminAction('adminFaqSectionHandler', async (ctx, locale) => {
+    await cleanupCallbackMessage(ctx);
+
+    await showAdminFaqList(ctx, locale, 1);
+});
+
+export const adminFaqPageHandler = adminAction('adminFaqPageHandler', async (ctx, locale) => {
+    const page = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_PAGE_CALLBACK_PREFIX.length) || 1) || 1;
+
+    await cleanupCallbackMessage(ctx);
+    await showAdminFaqList(ctx, locale, page);
+});
+
+export const adminFaqDetailHandler = adminAction('adminFaqDetailHandler', async (ctx, locale) => {
+    const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DETAIL_CALLBACK_PREFIX.length) || 0);
+
+    await cleanupCallbackMessage(ctx);
+    await showAdminFaqDetailCard(ctx, locale, faqId);
+});
+
+export const adminFaqBackToListHandler = adminAction('adminFaqBackToListHandler', async (ctx, locale) => {
+    await cleanupCallbackMessage(ctx);
+    await showAdminFaqList(ctx, locale, ctx.session.adminFaqListPage || 1);
+});
+
+export const adminFaqCreateHandler = adminConversation('adminFaqCreateConversation');
+
+export const adminFaqResumeHandler = adminAction('adminFaqResumeHandler', async (ctx, locale) => {
+    const draft = await FaqService.getLockedDraftForAdmin(ctx.from!.id);
+    if (!draft) {
+        await ctx.reply(i18n.t(locale, 'admin_faq_no_draft_to_resume'), {
+            reply_markup: getAdminMenuKeyboard(locale),
+        });
+        return;
+    }
+
+    await cleanupCallbackMessage(ctx);
+
+    await ctx.conversation.exitAll();
+    await ctx.conversation.enter('adminFaqCreateConversation');
+});
+
+export const adminFaqEditHandler = adminConversation('adminFaqEditConversation', (ctx, faqId, field) => {
+    ctx.session.adminFaqEditTarget = { faqId, field: field as FaqEditableField };
+});
+
+export const adminFaqDeleteHandler = adminAction('adminFaqDeleteHandler', async (ctx, locale) => {
+    const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CALLBACK_PREFIX.length) || 0);
+    const faq = await FaqService.getPublishedFaqById(faqId);
+
+    if (!faq) {
+        await ctx.answerCallbackQuery({ text: i18n.t(locale, 'admin_faq_not_found'), show_alert: true }).catch(() => undefined);
+        return;
+    }
+
+    await cleanupCallbackMessage(ctx);
+    await ctx.reply(
+        i18n.t(locale, 'admin_faq_delete_confirm_text', {
+            question: escapeHtml(getFaqQuestionByLocale(faq, locale)),
+        }),
+        {
+            reply_markup: getAdminFaqDeleteConfirmKeyboard(faq.id, locale),
+        },
+    );
+});
+
+export const adminFaqDeleteConfirmHandler = adminAction('adminFaqDeleteConfirmHandler', async (ctx, locale) => {
+    const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CONFIRM_CALLBACK_PREFIX.length) || 0);
+    const deleted = await FaqService.deletePublishedFaq(faqId);
+
+    await cleanupCallbackMessage(ctx);
+    await ctx.reply(deleted ? i18n.t(locale, 'admin_faq_deleted') : i18n.t(locale, 'admin_faq_not_found'));
+    await showAdminFaqList(ctx, locale, ctx.session.adminFaqListPage || 1);
+});
+
+export const adminFaqDeleteCancelHandler = adminAction('adminFaqDeleteCancelHandler', async (ctx, locale) => {
+    const faqId = Number(ctx.callbackQuery?.data?.slice(ADMIN_FAQ_DELETE_CANCEL_CALLBACK_PREFIX.length) || 0);
+
+    await cleanupCallbackMessage(ctx);
+    await ctx.reply(i18n.t(locale, 'admin_faq_delete_cancelled'));
+    await showAdminFaqDetailCard(ctx, locale, faqId);
+});
 
 /**
  * Admin back to menu handler
@@ -1841,169 +1003,94 @@ export const adminBackToMainMenuHandler = async (ctx: BotContext) => {
 /**
  * Admin search handler - initiates search conversation
  */
-export const adminSearchHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-
-        await ctx.conversation.enter('adminSearchConversation');
-    } catch (error) {
-        logger.error('Error in adminSearchHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
+export const adminSearchHandler = adminAction('adminSearchHandler', async (ctx) => {
+    await ctx.conversation.enter('adminSearchConversation');
+});
 
 /**
  * Admin broadcast handler - initiates broadcast conversation
  */
-export const adminBroadcastHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminBroadcastHandler = adminAction('adminBroadcastHandler', async (ctx) => {
+    await ctx.conversation.enter('adminBroadcastConversation');
+});
 
-        await ctx.conversation.enter('adminBroadcastConversation');
-    } catch (error) {
-        logger.error('Error in adminBroadcastHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
-
-export const adminScheduledBroadcastsHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        if (ctx.callbackQuery) await cleanupCallbackMessage(ctx);
-        await showScheduledBroadcastsList(ctx, locale, 1);
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastsHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
-    }
-};
-
-export const adminScheduledBroadcastPageHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        const page = Number(
-            ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_PAGE_CALLBACK_PREFIX.length) || 1,
-        );
-        await cleanupCallbackMessage(ctx);
-        await showScheduledBroadcastsList(ctx, locale, page);
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastPageHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
-    }
-};
-
-export const adminScheduledBroadcastDetailHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        const id = Number(
-            ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_DETAIL_CALLBACK_PREFIX.length) || 0,
-        );
-        await cleanupCallbackMessage(ctx);
-        await showScheduledBroadcastDetail(ctx, locale, id);
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastDetailHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
-    }
-};
-
-const startScheduledBroadcastEdit = async (
-    ctx: BotContext,
-    prefix: string,
-    field: 'message' | 'schedule',
-) => {
-    if (!await requireAdmin(ctx)) return;
-    const id = Number(ctx.callbackQuery?.data?.slice(prefix.length) || 0);
-    const item = await BroadcastService.getScheduledBroadcastById(id);
-    if (!item) {
-        await ctx.answerCallbackQuery({
-            text: i18n.t(getLocale(ctx), 'admin_scheduled_not_found'),
-            show_alert: true,
-        }).catch(() => undefined);
-        return;
-    }
-
+export const adminScheduledBroadcastsHandler = adminAction('adminScheduledBroadcastsHandler', async (ctx, locale) => {
     await cleanupCallbackMessage(ctx);
-    ctx.session.adminScheduledBroadcastEditTarget = { broadcastId: id, field };
-    await ctx.conversation.exitAll();
-    await ctx.conversation.enter('adminScheduledBroadcastEditConversation');
-};
+    await showScheduledBroadcastsList(ctx, locale, 1);
+});
 
-export const adminScheduledBroadcastEditMessageHandler = async (ctx: BotContext) => {
-    try {
-        await startScheduledBroadcastEdit(
-            ctx,
-            ADMIN_SCHEDULED_EDIT_MESSAGE_CALLBACK_PREFIX,
-            'message',
-        );
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastEditMessageHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
-    }
-};
+export const adminScheduledBroadcastPageHandler = adminAction('adminScheduledBroadcastPageHandler', async (ctx, locale) => {
+    const page = Number(
+        ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_PAGE_CALLBACK_PREFIX.length) || 1,
+    );
+    await cleanupCallbackMessage(ctx);
+    await showScheduledBroadcastsList(ctx, locale, page);
+});
 
-export const adminScheduledBroadcastRescheduleHandler = async (ctx: BotContext) => {
-    try {
-        await startScheduledBroadcastEdit(
-            ctx,
-            ADMIN_SCHEDULED_RESCHEDULE_CALLBACK_PREFIX,
-            'schedule',
-        );
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastRescheduleHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
-    }
-};
+export const adminScheduledBroadcastDetailHandler = adminAction('adminScheduledBroadcastDetailHandler', async (ctx, locale) => {
+    const id = Number(
+        ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_DETAIL_CALLBACK_PREFIX.length) || 0,
+    );
+    await cleanupCallbackMessage(ctx);
+    await showScheduledBroadcastDetail(ctx, locale, id);
+});
 
-export const adminScheduledBroadcastToggleHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
-        const locale = getLocale(ctx);
-        const id = Number(
-            ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_TOGGLE_CALLBACK_PREFIX.length) || 0,
-        );
+const scheduledEdit = (prefix: string, field: 'message' | 'schedule') =>
+    adminAction('scheduled broadcast ' + field, async (ctx) => {
+        const id = Number(ctx.callbackQuery?.data?.slice(prefix.length) || 0);
         const item = await BroadcastService.getScheduledBroadcastById(id);
         if (!item) {
             await ctx.answerCallbackQuery({
-                text: i18n.t(locale, 'admin_scheduled_not_found'),
+                text: i18n.t(getLocale(ctx), 'admin_scheduled_not_found'),
                 show_alert: true,
             }).catch(() => undefined);
             return;
         }
 
-        await BroadcastService.setScheduledBroadcastActive(id, !item.is_active);
         await cleanupCallbackMessage(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_scheduled_status_updated'));
-        await showScheduledBroadcastDetail(ctx, locale, id);
-    } catch (error) {
-        logger.error('Error in adminScheduledBroadcastToggleHandler:', error);
-        await ctx.reply(i18n.t(getLocale(ctx), 'admin_error'));
+        ctx.session.adminScheduledBroadcastEditTarget = { broadcastId: id, field };
+        await ctx.conversation.exitAll();
+        await ctx.conversation.enter('adminScheduledBroadcastEditConversation');
+    });
+
+export const adminScheduledBroadcastEditMessageHandler = scheduledEdit(
+    ADMIN_SCHEDULED_EDIT_MESSAGE_CALLBACK_PREFIX, 'message',
+);
+export const adminScheduledBroadcastRescheduleHandler = scheduledEdit(
+    ADMIN_SCHEDULED_RESCHEDULE_CALLBACK_PREFIX, 'schedule',
+);
+
+export const adminScheduledBroadcastToggleHandler = adminAction('adminScheduledBroadcastToggleHandler', async (ctx, locale) => {
+    const id = Number(
+        ctx.callbackQuery?.data?.slice(ADMIN_SCHEDULED_TOGGLE_CALLBACK_PREFIX.length) || 0,
+    );
+    const item = await BroadcastService.getScheduledBroadcastById(id);
+    if (!item) {
+        await ctx.answerCallbackQuery({
+            text: i18n.t(locale, 'admin_scheduled_not_found'),
+            show_alert: true,
+        }).catch(() => undefined);
+        return;
     }
-};
+
+    await BroadcastService.setScheduledBroadcastActive(id, !item.is_active);
+    await cleanupCallbackMessage(ctx);
+    await ctx.reply(i18n.t(locale, 'admin_scheduled_status_updated'));
+    await showScheduledBroadcastDetail(ctx, locale, id);
+});
 
 /**
  * Admin send message to user handler
  */
-export const adminSendMessageHandler = async (ctx: BotContext) => {
-    try {
-        if (!await requireAdmin(ctx)) return;
+export const adminSendMessageHandler = adminAction('adminSendMessageHandler', async (ctx) => {
+    const callbackData = ctx.callbackQuery?.data || '';
+    const telegramId = parseInt(callbackData.split(':')[1], 10);
 
-        const callbackData = ctx.callbackQuery?.data || '';
-        const telegramId = parseInt(callbackData.split(':')[1], 10);
+    await ctx.answerCallbackQuery().catch((err) => {
+        if (!isCallbackQueryExpiredError(err)) throw err;
+    });
 
-        await ctx.answerCallbackQuery().catch((err) => {
-            if (!isCallbackQueryExpiredError(err)) throw err;
-        });
-
-        // Store target user in session and enter conversation
-        ctx.session.adminSendTargetUser = telegramId;
-        await ctx.conversation.enter('adminSendMessageConversation');
-    } catch (error) {
-        logger.error('Error in adminSendMessageHandler:', error);
-        const locale = getLocale(ctx);
-        await ctx.reply(i18n.t(locale, 'admin_error'));
-    }
-};
+    // Store target user in session and enter conversation
+    ctx.session.adminSendTargetUser = telegramId;
+    await ctx.conversation.enter('adminSendMessageConversation');
+});

@@ -1,6 +1,7 @@
 import { COUPON_PROGRAM_RETIRED, isRetiredCouponNotification } from './coupon/coupon-retirement';
 import db from '../database/database';
 import { InputFile } from 'grammy';
+import { bot } from '../telegram';
 import { isUserBlockedError } from '../utils/telegram/telegram-errors';
 import { formatUzsAmountsInText } from '../utils/formatting/formatter.util';
 import {
@@ -23,8 +24,7 @@ export interface NotificationPhoto {
 
 export class BotNotificationService {
   private static async getBot() {
-    const botModule = await import('../bot.js');
-    return botModule.bot;
+    return bot;
   }
 
   private static async writeDispatchLog(params: {

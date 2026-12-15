@@ -1,3 +1,4 @@
+import { getLocaleFromConversation } from '../utils/locale';
 import { InlineKeyboard, Keyboard } from 'grammy';
 import { config } from '../config';
 import { i18n } from '../i18n';
@@ -122,11 +123,6 @@ const clearFaqSession = (ctx: BotContext) => {
 };
 
 const buildAgentFaqToken = (faqId: number): string => `__AGENT_FAQ_${faqId}__`;
-
-const getLocale = async (conversation: BotConversation): Promise<string> => {
-  const session = await conversation.external((ctx) => ctx.session);
-  return session?.__language_code || 'uz';
-};
 
 const buildQuestionReviewText = (
   locale: string,
@@ -758,7 +754,7 @@ export async function adminFaqCreateConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const locale = await getLocale(conversation);
+  const locale = await getLocaleFromConversation(conversation);
 
   try {
     let draft = await conversation.external(() => FaqService.getLockedDraftForAdmin(ctx.from!.id));
@@ -886,9 +882,10 @@ export async function adminFaqEditConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
-  const target = session?.adminFaqEditTarget;
+  const { locale, target } = await conversation.external(({ session }) => ({
+    locale: session?.__language_code || 'uz',
+    target: session?.adminFaqEditTarget,
+  }));
 
   if (!target) {
     await ctx.reply(i18n.t(locale, 'admin_error'), {

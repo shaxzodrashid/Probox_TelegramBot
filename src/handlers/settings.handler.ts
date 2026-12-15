@@ -25,45 +25,28 @@ export async function settingsHandler(ctx: BotContext) {
     address: user.address || '—'
   });
 
-  if (ctx.callbackQuery) {
-    // If it was triggered by a callback, we might want to delete the message or reply with a new one
-    // because InlineKeyboardMarkup and ReplyKeyboardMarkup don't mix well in editMessageText
-    await ctx.reply(message, {
-      parse_mode: 'HTML',
-      reply_markup: keyboard
-    });
-  } else {
-    await ctx.reply(message, {
-      parse_mode: 'HTML',
-      reply_markup: keyboard
-    });
-  }
+  await ctx.reply(message, { parse_mode: 'HTML', reply_markup: keyboard });
+}
+
+async function answerIfCallback(ctx: BotContext) {
+  if (!ctx.callbackQuery) return;
+  await ctx.answerCallbackQuery().catch((err) => {
+    if (!isCallbackQueryExpiredError(err)) throw err;
+  });
 }
 
 export async function changeNameHandler(ctx: BotContext) {
-  if (ctx.callbackQuery) {
-    await ctx.answerCallbackQuery().catch((err) => {
-      if (!isCallbackQueryExpiredError(err)) throw err;
-    });
-  }
+  await answerIfCallback(ctx);
   await ctx.conversation.enter('changeNameConversation');
 }
 
 export async function changePhoneHandler(ctx: BotContext) {
-  if (ctx.callbackQuery) {
-    await ctx.answerCallbackQuery().catch((err) => {
-      if (!isCallbackQueryExpiredError(err)) throw err;
-    });
-  }
+  await answerIfCallback(ctx);
   await ctx.conversation.enter('changePhoneConversation');
 }
 
 export async function changeLanguageHandler(ctx: BotContext) {
-  if (ctx.callbackQuery) {
-    await ctx.answerCallbackQuery().catch((err) => {
-      if (!isCallbackQueryExpiredError(err)) throw err;
-    });
-  }
+  await answerIfCallback(ctx);
 
   const keyboard = getSettingsLanguageKeyboard(ctx);
 
@@ -73,11 +56,7 @@ export async function changeLanguageHandler(ctx: BotContext) {
 }
 
 export async function addPassportHandler(ctx: BotContext) {
-  if (ctx.callbackQuery) {
-    await ctx.answerCallbackQuery().catch((err) => {
-      if (!isCallbackQueryExpiredError(err)) throw err;
-    });
-  }
+  await answerIfCallback(ctx);
   // Exit ALL active conversations before entering a fresh one.
   // This prevents stale/frozen conversation state in Redis (e.g. from a
   // previous crash mid-conversation) from silently swallowing incoming

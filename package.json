@@ -4,9 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "test": "node test/run.cjs",
+    "test:memory": "node test/memory.cjs",
     "dev": "nodemon src/server.ts",
     "clean": "rimraf dist",
-    "build": "npm run clean && node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc && copyfiles -u 0 \"src/**/*.{ftl,sql}\" \"src/uploads/**/*\" dist/",
+    "build": "npm run clean && tsc && copyfiles -u 0 \"src/**/*.{ftl,sql}\" \"src/uploads/**/*\" dist/",
     "start": "node dist/src/server.js",
     "db:migrate": "node -r ts-node/register ./node_modules/knex/bin/cli.js --knexfile knexfile.ts migrate:latest",
     "db:status": "node -r ts-node/register ./node_modules/knex/bin/cli.js --knexfile knexfile.ts migrate:list",

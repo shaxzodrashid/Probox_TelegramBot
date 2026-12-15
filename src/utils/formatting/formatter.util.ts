@@ -19,6 +19,8 @@ export const formatDate = (dateStr: string): string => {
   return `${day}.${month}.${year}`;
 };
 
+const amountFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+
 /**
  * Formats a number as currency with thousands separators
  * @param amount - Number to format
@@ -29,13 +31,7 @@ export const formatCurrency = (amount: number | string, currency: string = 'UZS'
   const num = typeof amount === 'string' ? parseFloat(amount) : amount;
   if (isNaN(num)) return `0 ${currency}`;
 
-  // Use Russian locale for space as thousands separator
-  const formattedNum = new Intl.NumberFormat('ru-RU', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(num);
-
-  return `${formattedNum} ${currency}`;
+  return `${amountFormatter.format(num)} ${currency}`;
 };
 
 /**

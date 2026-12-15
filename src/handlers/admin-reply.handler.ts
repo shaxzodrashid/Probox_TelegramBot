@@ -5,7 +5,7 @@ import { LockService } from '../services/lock.service';
 import { UserService } from '../services/user.service';
 import { redisService } from '../redis/redis.service';
 import { logger } from '../utils/logger';
-import { bot } from '../bot';
+import { bot } from '../telegram';
 import { i18n } from '../i18n';
 import { getAdminGroupChatId, withAdminGroupMigrationRetry } from '../utils/telegram/admin-group-chat.util';
 import { isCallbackQueryExpiredError, isMessageToDeleteNotFoundError } from '../utils/telegram/telegram-errors';

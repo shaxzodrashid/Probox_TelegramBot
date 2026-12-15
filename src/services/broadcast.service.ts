@@ -8,12 +8,12 @@ import {
     BroadcastStatus,
     UpdateScheduledBroadcastScheduleParams,
 } from '../types/support.types';
-import { AdminService } from './admin.service';
+import { readBatches } from '../database/read-batches';
 import { UserService } from './user.service';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 import { isUserBlockedError } from '../utils/telegram/telegram-errors';
-import { bot } from '../bot';
+import { bot } from '../telegram';
 import { markdownToTelegramHtml } from '../utils/telegram/telegram-rich-text.util';
 import {
     getTashkentDateKey,
@@ -28,32 +28,26 @@ import {
  * BroadcastService - Broadcasting logic for admin messages
  */
 export class BroadcastService {
-    private static async getRecipientUsers(
-        targetType: BroadcastTargetType,
-        targetUserId?: number | null
-    ) {
-        if (targetType === 'single') {
-            if (!targetUserId) {
-                return [];
-            }
-
-            const user = await UserService.getUserByTelegramId(targetUserId);
-            return user ? [user] : [];
+    private static async getRecipients(target: BroadcastTargetType, id?: number | null) {
+        if (target === 'single') {
+            const user = id && await UserService.getUserByTelegramId(id);
+            return user ? [user.telegram_id] : [];
         }
 
-        return AdminService.getAllUsers();
+        // Snapshot the audience before sending. Neither full profiles nor an
+        // open database cursor are retained during Telegram rate-limit delays.
+        const ids: number[] = [];
+        await readBatches<{ telegram_id: number }>(
+            db('users').where('is_admin', false).orderBy('created_at', 'desc').select('telegram_id'),
+            (rows) => { for (const row of rows) ids.push(Number(row.telegram_id)); },
+        );
+        return ids;
     }
 
-    private static async getRecipientCount(
-        targetType: BroadcastTargetType,
-        targetUserId?: number | null
-    ): Promise<number> {
-        if (targetType === 'single') {
-            return targetUserId ? 1 : 0;
-        }
-
-        const users = await AdminService.getAllUsers();
-        return users.length;
+    private static async getRecipientCount(target: BroadcastTargetType, id?: number | null) {
+        if (target === 'single') return id ? 1 : 0;
+        const [row] = await db('users').where('is_admin', false).count('id as count');
+        return Number(row.count);
     }
 
     /**
@@ -274,7 +268,7 @@ export class BroadcastService {
 
         await this.updateBroadcastStatus(broadcastId, 'in_progress');
 
-        const users = await this.getRecipientUsers(broadcast.target_type, broadcast.target_user_id);
+        const users = await this.getRecipients(broadcast.target_type, broadcast.target_user_id);
         let successCount = 0;
         let failedCount = 0;
 
@@ -284,9 +278,9 @@ export class BroadcastService {
         for (let i = 0; i < users.length; i += batchSize) {
             const batch = users.slice(i, i + batchSize);
 
-            const promises = batch.map(async (user) => {
+            const promises = batch.map(async (telegramId) => {
                 const success = await this.sendToUser(
-                    user.telegram_id,
+                    telegramId,
                     broadcast.message_text || '',
                     broadcast.photo_file_id ?? undefined
                 );

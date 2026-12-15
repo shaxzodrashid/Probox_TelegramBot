@@ -3,14 +3,8 @@ import { BotContext } from '../../types/context';
 import { UserService } from '../../services/user.service';
 import { getMainKeyboardByLocale } from '../../keyboards';
 import { getAdminMenuKeyboard } from '../../keyboards/admin.keyboards';
-import {
-  contractsHandler,
-  backFromContractsToMenuHandler,
-} from '../../handlers/contracts.handler';
-import {
-  paymentsHandler,
-  backFromPaymentsToMenuHandler,
-} from '../../handlers/payments.handler';
+import { contractsHandler, backFromContractsToMenuHandler } from '../../handlers/contracts.handler';
+import { paymentsHandler, backFromPaymentsToMenuHandler } from '../../handlers/payments.handler';
 import { branchesHandler } from '../../handlers/branches.handler';
 import {
   settingsHandler,
@@ -30,216 +24,101 @@ import {
   adminExportHandler,
   adminBackToMainMenuHandler,
   adminCampaignPromotionsHandler,
-  adminCampaignPrizesHandler,
   adminCampaignTemplatesHandler,
-  adminCampaignCouponSearchHandler,
-  adminCampaignCouponExportHandler,
   adminFaqSectionHandler,
 } from '../../handlers/admin.handler';
-import {
-  promotionsHandler,
-  couponsHandler,
-} from '../../handlers/campaign.handler';
+import { promotionsHandler, couponsHandler } from '../../handlers/campaign.handler';
 import { applicationHandler } from '../../handlers/application.handler';
 
 const SUPPORTED_LOCALES = ['uz', 'ru'] as const;
 
+// One set of handlers backs exact localized buttons and stale keyboard text.
+// Wrappers defer access until dispatch so circular bot imports stay safe.
+export const menuActions = {
+  menu_contracts: (ctx) => contractsHandler(ctx),
+  menu_payments: (ctx) => paymentsHandler(ctx),
+  menu_branches: (ctx) => branchesHandler(ctx),
+  menu_settings: (ctx) => settingsHandler(ctx),
+  menu_support: (ctx) => supportHandler(ctx),
+  menu_application: (ctx) => applicationHandler(ctx),
+  menu_promotions: (ctx) => promotionsHandler(ctx),
+  menu_coupons: (ctx) => couponsHandler(ctx),
+  application_start_passport_button: (ctx) => addPassportHandler(ctx),
+  settings_change_name: (ctx) => changeNameHandler(ctx),
+  settings_change_phone: (ctx) => changePhoneHandler(ctx),
+  settings_change_language: (ctx) => changeLanguageHandler(ctx),
+  settings_add_passport: (ctx) => addPassportHandler(ctx),
+  admin_menu: (ctx) => adminMenuHandler(ctx),
+  admin_users: (ctx) => adminUsersHandler(ctx),
+  admin_branches: (ctx) => adminBranchesHandler(ctx),
+  admin_broadcast: (ctx) => adminBroadcastHandler(ctx),
+  admin_scheduled_broadcasts: (ctx) => adminScheduledBroadcastsHandler(ctx),
+  admin_stats: (ctx) => adminStatsHandler(ctx),
+  admin_campaign_promotions: (ctx) => adminCampaignPromotionsHandler(ctx),
+  admin_campaign_prizes: (ctx) => couponsHandler(ctx),
+  admin_campaign_templates: (ctx) => adminCampaignTemplatesHandler(ctx),
+  admin_campaign_coupon_search: (ctx) => couponsHandler(ctx),
+  admin_campaign_coupon_export: (ctx) => couponsHandler(ctx),
+  admin_faqs: (ctx) => adminFaqSectionHandler(ctx),
+  admin_export: (ctx) => adminExportHandler(ctx),
+  back_to_user_menu: (ctx) => adminBackToMainMenuHandler(ctx),
+} satisfies Record<string, (ctx: BotContext) => Promise<unknown>>;
+
+export const goBack = (ctx: BotContext) =>
+  ctx.session.payments?.length
+    ? backFromPaymentsToMenuHandler(ctx)
+    : backFromContractsToMenuHandler(ctx);
+
+const contextActions = {
+  support_cancel: 'cancel_to_menu',
+  admin_cancel: 'cancel_to_menu',
+  admin_reply_cancel: 'cancel_to_menu',
+  resend_otp_button: 'resend_otp',
+  share_phone_button: 'share_phone',
+  branches_nearest: 'branches_nearest',
+  branches_share_location: 'branches_share_location',
+  settings_passport_method_photo: 'passport_method_photo',
+  settings_passport_method_manual: 'passport_method_manual',
+  settings_passport_edit_series: 'passport_edit_series',
+  settings_passport_edit_jshshir: 'passport_edit_jshshir',
+  settings_passport_confirm_btn: 'passport_confirm',
+} as const;
+
 export type UiTextScope = 'global' | 'context';
-
 export type UiActionId =
-  | 'show_main_menu'
+  | keyof typeof menuActions
   | 'back'
-  | 'menu_contracts'
-  | 'menu_payments'
-  | 'menu_branches'
-  | 'menu_settings'
-  | 'menu_support'
-  | 'menu_application'
-  | 'menu_promotions'
-  | 'menu_coupons'
-  | 'application_start_passport_button'
-  | 'settings_change_name'
-  | 'settings_change_phone'
-  | 'settings_change_language'
-  | 'settings_add_passport'
-  | 'admin_menu'
-  | 'admin_users'
-  | 'admin_branches'
-  | 'admin_broadcast'
-  | 'admin_scheduled_broadcasts'
-  | 'admin_stats'
-  | 'admin_campaign_promotions'
-  | 'admin_campaign_prizes'
-  | 'admin_campaign_templates'
-  | 'admin_campaign_coupon_search'
-  | 'admin_campaign_coupon_export'
-  | 'admin_faqs'
-  | 'admin_export'
-  | 'back_to_user_menu'
-  | 'cancel_to_menu'
-  | 'resend_otp'
-  | 'share_phone'
-  | 'branches_nearest'
-  | 'branches_share_location'
-  | 'passport_method_photo'
-  | 'passport_method_manual'
-  | 'passport_edit_series'
-  | 'passport_edit_jshshir'
-  | 'passport_confirm';
-
+  | 'show_main_menu'
+  | (typeof contextActions)[keyof typeof contextActions];
 export interface UiTextResolution {
   action: UiActionId;
   scope: UiTextScope;
   legacyAlias?: boolean;
 }
 
-interface UiTextRegistryEntry {
-  action: UiActionId;
-  scope: UiTextScope;
-  key: string;
-}
-
-interface UiTextAliasEntry {
-  action: UiActionId;
-  scope: UiTextScope;
-  text: string;
-  legacyAlias?: boolean;
-}
-
-const TRANSLATION_ENTRIES: UiTextRegistryEntry[] = [
-  { action: 'menu_contracts', scope: 'global', key: 'menu_contracts' },
-  { action: 'menu_payments', scope: 'global', key: 'menu_payments' },
-  { action: 'menu_branches', scope: 'global', key: 'menu_branches' },
-  { action: 'menu_settings', scope: 'global', key: 'menu_settings' },
-  { action: 'menu_support', scope: 'global', key: 'menu_support' },
-  { action: 'menu_application', scope: 'global', key: 'menu_application' },
-  { action: 'menu_promotions', scope: 'global', key: 'menu_promotions' },
-  { action: 'menu_coupons', scope: 'global', key: 'menu_coupons' },
-  {
-    action: 'application_start_passport_button',
-    scope: 'global',
-    key: 'application_start_passport_button',
-  },
-  { action: 'settings_change_name', scope: 'global', key: 'settings_change_name' },
-  { action: 'settings_change_phone', scope: 'global', key: 'settings_change_phone' },
-  {
-    action: 'settings_change_language',
-    scope: 'global',
-    key: 'settings_change_language',
-  },
-  { action: 'settings_add_passport', scope: 'global', key: 'settings_add_passport' },
-  { action: 'admin_menu', scope: 'global', key: 'admin_menu' },
-  { action: 'admin_users', scope: 'global', key: 'admin_users' },
-  { action: 'admin_branches', scope: 'global', key: 'admin_branches' },
-  { action: 'admin_broadcast', scope: 'global', key: 'admin_broadcast' },
-  {
-    action: 'admin_scheduled_broadcasts',
-    scope: 'global',
-    key: 'admin_scheduled_broadcasts',
-  },
-  { action: 'admin_stats', scope: 'global', key: 'admin_stats' },
-  {
-    action: 'admin_campaign_promotions',
-    scope: 'global',
-    key: 'admin_campaign_promotions',
-  },
-  {
-    action: 'admin_campaign_prizes',
-    scope: 'global',
-    key: 'admin_campaign_prizes',
-  },
-  {
-    action: 'admin_campaign_templates',
-    scope: 'global',
-    key: 'admin_campaign_templates',
-  },
-  {
-    action: 'admin_campaign_coupon_search',
-    scope: 'global',
-    key: 'admin_campaign_coupon_search',
-  },
-  {
-    action: 'admin_campaign_coupon_export',
-    scope: 'global',
-    key: 'admin_campaign_coupon_export',
-  },
-  { action: 'admin_faqs', scope: 'global', key: 'admin_faqs' },
-  { action: 'admin_export', scope: 'global', key: 'admin_export' },
-  { action: 'back_to_user_menu', scope: 'global', key: 'back_to_user_menu' },
-  { action: 'back', scope: 'global', key: 'back' },
-  { action: 'show_main_menu', scope: 'global', key: 'payments_main_menu' },
-  { action: 'show_main_menu', scope: 'global', key: 'contracts_back_to_menu' },
-  { action: 'cancel_to_menu', scope: 'context', key: 'support_cancel' },
-  { action: 'cancel_to_menu', scope: 'context', key: 'admin_cancel' },
-  { action: 'cancel_to_menu', scope: 'context', key: 'admin_reply_cancel' },
-  { action: 'resend_otp', scope: 'context', key: 'resend_otp_button' },
-  { action: 'share_phone', scope: 'context', key: 'share_phone_button' },
-  { action: 'branches_nearest', scope: 'context', key: 'branches_nearest' },
-  {
-    action: 'branches_share_location',
-    scope: 'context',
-    key: 'branches_share_location',
-  },
-  {
-    action: 'passport_method_photo',
-    scope: 'context',
-    key: 'settings_passport_method_photo',
-  },
-  {
-    action: 'passport_method_manual',
-    scope: 'context',
-    key: 'settings_passport_method_manual',
-  },
-  {
-    action: 'passport_edit_series',
-    scope: 'context',
-    key: 'settings_passport_edit_series',
-  },
-  {
-    action: 'passport_edit_jshshir',
-    scope: 'context',
-    key: 'settings_passport_edit_jshshir',
-  },
-  {
-    action: 'passport_confirm',
-    scope: 'context',
-    key: 'settings_passport_confirm_btn',
-  },
-];
-
-const LEGACY_ALIASES: UiTextAliasEntry[] = [
-  { action: 'show_main_menu', scope: 'global', text: '📲 Главное меню', legacyAlias: true },
-  { action: 'show_main_menu', scope: 'global', text: 'Главное меню', legacyAlias: true },
-  { action: 'show_main_menu', scope: 'global', text: '📲 Bosh menyu', legacyAlias: true },
-  { action: 'show_main_menu', scope: 'global', text: 'Bosh menyu', legacyAlias: true },
-];
-
 export function normalizeUiText(text: string): string {
   return text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
 }
 
-function buildUiTextRegistry(): Map<string, UiTextResolution> {
+function buildUiTextRegistry() {
   const registry = new Map<string, UiTextResolution>();
-
-  for (const entry of TRANSLATION_ENTRIES) {
+  const add = (key: string, action: UiActionId, scope: UiTextScope) => {
     for (const locale of SUPPORTED_LOCALES) {
-      const translated = i18n.t(locale, entry.key);
-      const normalized = normalizeUiText(translated);
-      if (!normalized || registry.has(normalized)) continue;
-      registry.set(normalized, { action: entry.action, scope: entry.scope });
+      const text = normalizeUiText(i18n.t(locale, key));
+      if (text && !registry.has(text)) registry.set(text, { action, scope });
     }
+  };
+  for (const key of Object.keys(menuActions) as Array<keyof typeof menuActions>) {
+    add(key, key, 'global');
   }
-
-  for (const alias of LEGACY_ALIASES) {
-    const normalized = normalizeUiText(alias.text);
-    if (!normalized || registry.has(normalized)) continue;
-    registry.set(normalized, {
-      action: alias.action,
-      scope: alias.scope,
-      legacyAlias: alias.legacyAlias,
-    });
+  add('back', 'back', 'global');
+  add('payments_main_menu', 'show_main_menu', 'global');
+  add('contracts_back_to_menu', 'show_main_menu', 'global');
+  for (const [key, action] of Object.entries(contextActions)) add(key, action, 'context');
+  for (const text of ['📲 Главное меню', 'Главное меню', '📲 Bosh menyu', 'Bosh menyu']) {
+    if (!registry.has(text))
+      registry.set(text, { action: 'show_main_menu', scope: 'global', legacyAlias: true });
   }
-
   return registry;
 }
 
@@ -274,111 +153,12 @@ export async function routeUiTextAction(
   ctx: BotContext,
   resolution: UiTextResolution,
 ): Promise<void> {
-  switch (resolution.action) {
-    case 'show_main_menu':
-      await showSafeMenuFallback(ctx);
-      return;
-    case 'back':
-      if (ctx.session.payments?.length) {
-        await backFromPaymentsToMenuHandler(ctx);
-      } else {
-        await backFromContractsToMenuHandler(ctx);
-      }
-      return;
-    case 'menu_contracts':
-      await contractsHandler(ctx);
-      return;
-    case 'menu_payments':
-      await paymentsHandler(ctx);
-      return;
-    case 'menu_branches':
-      await branchesHandler(ctx);
-      return;
-    case 'menu_settings':
-      await settingsHandler(ctx);
-      return;
-    case 'menu_support':
-      await supportHandler(ctx);
-      return;
-    case 'menu_application':
-      await applicationHandler(ctx);
-      return;
-    case 'menu_promotions':
-      await promotionsHandler(ctx);
-      return;
-    case 'menu_coupons':
-      await couponsHandler(ctx);
-      return;
-    case 'application_start_passport_button':
-    case 'settings_add_passport':
-      await addPassportHandler(ctx);
-      return;
-    case 'settings_change_name':
-      await changeNameHandler(ctx);
-      return;
-    case 'settings_change_phone':
-      await changePhoneHandler(ctx);
-      return;
-    case 'settings_change_language':
-      await changeLanguageHandler(ctx);
-      return;
-    case 'admin_menu':
-      await adminMenuHandler(ctx);
-      return;
-    case 'admin_users':
-      await adminUsersHandler(ctx);
-      return;
-    case 'admin_branches':
-      await adminBranchesHandler(ctx);
-      return;
-    case 'admin_broadcast':
-      await adminBroadcastHandler(ctx);
-      return;
-    case 'admin_scheduled_broadcasts':
-      await adminScheduledBroadcastsHandler(ctx);
-      return;
-    case 'admin_stats':
-      await adminStatsHandler(ctx);
-      return;
-    case 'admin_campaign_promotions':
-      await adminCampaignPromotionsHandler(ctx);
-      return;
-    case 'admin_campaign_prizes':
-      await adminCampaignPrizesHandler(ctx);
-      return;
-    case 'admin_campaign_templates':
-      await adminCampaignTemplatesHandler(ctx);
-      return;
-    case 'admin_campaign_coupon_search':
-      await adminCampaignCouponSearchHandler(ctx);
-      return;
-    case 'admin_campaign_coupon_export':
-      await adminCampaignCouponExportHandler(ctx);
-      return;
-    case 'admin_faqs':
-      await adminFaqSectionHandler(ctx);
-      return;
-    case 'admin_export':
-      await adminExportHandler(ctx);
-      return;
-    case 'back_to_user_menu':
-      await adminBackToMainMenuHandler(ctx);
-      return;
-    case 'cancel_to_menu':
-    case 'resend_otp':
-    case 'share_phone':
-    case 'branches_nearest':
-    case 'branches_share_location':
-    case 'passport_method_photo':
-    case 'passport_method_manual':
-    case 'passport_edit_series':
-    case 'passport_edit_jshshir':
-    case 'passport_confirm':
-      await showSafeMenuFallback(ctx);
-      return;
-    default: {
-      const exhaustiveCheck: never = resolution.action;
-      return exhaustiveCheck;
-    }
+  const { action } = resolution;
+  if (action === 'back') {
+    await goBack(ctx);
+  } else if (Object.prototype.hasOwnProperty.call(menuActions, action)) {
+    await menuActions[action as keyof typeof menuActions](ctx);
+  } else {
+    await showSafeMenuFallback(ctx);
   }
 }

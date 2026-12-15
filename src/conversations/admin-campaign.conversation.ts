@@ -1,39 +1,27 @@
+import { getLocaleFromConversation } from '../utils/locale';
 import { InlineKeyboard, InputFile, Keyboard } from 'grammy';
 import { BotContext, BotConversation } from '../types/context';
 import {
-  CreatePrizeInput,
   CreatePromotionInput,
   Promotion,
   PromotionImageInput,
-  PromotionPrize,
-  PromotionPrizeListItem,
   PromotionService,
-  UpdatePrizeInput,
   UpdatePromotionInput,
 } from '../services/coupon/promotion.service';
-import { CouponService } from '../services/coupon/coupon.service';
 import { getAdminMenuKeyboard } from '../keyboards/admin.keyboards';
 import {
-  getAdminPrizeDetailKeyboard,
-  getAdminPrizesKeyboard,
   getAdminPromotionDetailKeyboard,
   getAdminPromotionsKeyboard,
-  getAdminWinnerPrizeSelectionKeyboard,
-  getCouponAdminKeyboard,
 } from '../keyboards/campaign.keyboards';
 import { i18n } from '../i18n';
-import { formatDateForLocale, formatDateTimeForLocale } from '../utils/time/tashkent-time.util';
+import { formatDateTimeForLocale } from '../utils/time/tashkent-time.util';
 import { buildPromotionText, getPromotionCaptionLength } from '../utils/formatting/promotion-text.util';
 import { telegramMessageToHtml } from '../utils/telegram/telegram-rich-text.util';
-import { downloadTelegramFileByPath, getTelegramFilePath } from '../utils/telegram/telegram-file.util';
+import { downloadTelegramPhoto } from '../utils/telegram/telegram-file.util';
 import { minioService } from '../services/minio.service';
 import { logger } from '../utils/logger';
 
 type PromotionDraft = CreatePromotionInput & {
-  image?: PromotionImageInput | null;
-};
-
-type PrizeDraft = CreatePrizeInput & {
   image?: PromotionImageInput | null;
 };
 
@@ -44,7 +32,6 @@ const PROMOTION_LONG_CONTENT_EDIT_CALLBACK = 'promotion_long_content_edit';
 const PROMOTION_LONG_CONTENT_CANCEL_CALLBACK = 'promotion_long_content_cancel';
 const UZBEKISTAN_UTC_OFFSET = '+05:00';
 const PROMOTIONS_PAGE_SIZE = 6;
-const PRIZES_PAGE_SIZE = 6;
 const TELEGRAM_CAPTION_LIMIT = 1024;
 
 const escapeHtml = (value: string): string =>
@@ -104,30 +91,8 @@ const getCancelKeyboard = (locale: string) =>
     .resized()
     .oneTime();
 
-const buildPromotionSelectionKeyboard = (promotions: Promotion[], locale: string) => {
-  const keyboard = new InlineKeyboard();
-
-  promotions.forEach((promotion) => {
-    keyboard.text(promotion.title_uz, `promotion_select:${promotion.id}`).row();
-  });
-
-  keyboard.text(i18n.t(locale, 'admin_cancel'), 'admin_cancel');
-
-  return keyboard;
-};
-
 const isCancelText = (value: string, locale: string): boolean => value === i18n.t(locale, 'admin_cancel');
 const isSkipText = (value: string, locale: string): boolean => value === i18n.t(locale, 'admin_campaign_skip');
-
-const getPromotionTitleForLocale = (
-  prize: Pick<PromotionPrizeListItem, 'promotion_title_uz' | 'promotion_title_ru'>,
-  locale: string,
-): string => {
-  return (locale === 'ru' ? prize.promotion_title_ru : prize.promotion_title_uz)
-    || prize.promotion_title_uz
-    || prize.promotion_title_ru
-    || '-';
-};
 
 const slugPattern = /^[a-z0-9][a-z0-9_-]{1,119}$/;
 
@@ -156,20 +121,6 @@ const getPromotionImageInput = async (promotion: Promotion): Promise<InputFile |
     return new InputFile(buffer, promotion.cover_image_file_name || `promotion-${promotion.id}.jpg`);
   } catch (error) {
     logger.error('Error loading promotion image from MinIO:', error);
-    return null;
-  }
-};
-
-const getPrizeImageInput = async (prize: PromotionPrizeListItem): Promise<InputFile | null> => {
-  if (!prize.image_object_key) {
-    return null;
-  }
-
-  try {
-    const buffer = await minioService.getFileAsBuffer(prize.image_object_key);
-    return new InputFile(buffer, prize.image_file_name || `prize-${prize.id}.jpg`);
-  } catch (error) {
-    logger.error('Error loading prize image from MinIO:', error);
     return null;
   }
 };
@@ -312,7 +263,7 @@ const sendDraftConfirmation = async (ctx: BotContext, locale: string, draft: Pro
   });
 };
 
-const askConfirmSave = async (conversation: BotConversation, ctx: BotContext, locale: string): Promise<boolean> => {
+const askConfirmSave = async (conversation: BotConversation, locale: string): Promise<boolean> => {
   while (true) {
     const confirmCtx = await conversation.waitFor('callback_query:data');
     const action = confirmCtx.callbackQuery.data;
@@ -557,15 +508,7 @@ const waitForOptionalImage = async (
       continue;
     }
 
-    const filePath = await getTelegramFilePath(messageCtx, photo.file_id);
-    if (!filePath) {
-      await messageCtx.reply(i18n.t(locale, 'admin_campaign_photo_download_error'), {
-        reply_markup: getSkipKeyboard(locale),
-      });
-      continue;
-    }
-
-    const buffer = await downloadTelegramFileByPath(filePath);
+    const buffer = await downloadTelegramPhoto(messageCtx, photo.file_id);
     if (!buffer) {
       await messageCtx.reply(i18n.t(locale, 'admin_campaign_photo_download_error'), {
         reply_markup: getSkipKeyboard(locale),
@@ -706,217 +649,11 @@ export const showAdminPromotionDetailCard = async (
   });
 };
 
-const buildAdminPrizesListText = (
-  locale: string,
-  total: number,
-  page: number,
-  totalPages: number,
-): string => {
-  return `${i18n.t(locale, 'admin_campaign_prizes')}\n\n${i18n.t(locale, 'admin_campaign_prizes_page', {
-    total: total.toString(),
-    current: page.toString(),
-    pages: totalPages.toString(),
-  })}`;
-};
-
-const buildAdminPrizeSummary = (prize: PromotionPrizeListItem, locale: string): string => {
-  const status = prize.is_active
-    ? i18n.t(locale, 'admin_campaign_status_active')
-    : i18n.t(locale, 'admin_campaign_status_inactive');
-
-  return [
-    `<b>${i18n.t(locale, 'admin_campaign_prize_detail_header')}</b>`,
-    '',
-    `<b>${escapeHtml(prize.title)}</b>`,
-    `${i18n.t(locale, 'admin_campaign_prize_promotion_label')}: ${escapeHtml(getPromotionTitleForLocale(prize, locale))}`,
-    `${i18n.t(locale, 'admin_campaign_status_label')}: ${escapeHtml(status)}`,
-    `${i18n.t(locale, 'admin_campaign_image_label')}: ${prize.image_object_key ? escapeHtml(i18n.t(locale, 'admin_yes')) : escapeHtml(i18n.t(locale, 'admin_no'))}`,
-    '',
-    `${i18n.t(locale, 'admin_campaign_prize_description_label')}:`,
-    prize.description ? escapeHtml(prize.description) : escapeHtml(i18n.t(locale, 'admin_campaign_prize_description_empty')),
-  ].join('\n');
-};
-
-const buildPrizeDraftSummary = (
-  draft: PrizeDraft,
-  promotion: Promotion,
-  locale: string,
-  hasImage: boolean = Boolean(draft.image),
-): string => {
-  const status = draft.is_active
-    ? i18n.t(locale, 'admin_campaign_status_active')
-    : i18n.t(locale, 'admin_campaign_status_inactive');
-
-  return [
-    `<b>${i18n.t(locale, 'admin_campaign_preview_summary')}</b>`,
-    '',
-    `${i18n.t(locale, 'admin_campaign_prize_promotion_label')}: ${escapeHtml(locale === 'ru' ? promotion.title_ru : promotion.title_uz)}`,
-    `${i18n.t(locale, 'admin_campaign_status_label')}: ${escapeHtml(status)}`,
-    `${i18n.t(locale, 'admin_campaign_image_label')}: ${hasImage ? escapeHtml(i18n.t(locale, 'admin_yes')) : escapeHtml(i18n.t(locale, 'admin_no'))}`,
-    `${i18n.t(locale, 'admin_campaign_edit_prize_title')}: ${escapeHtml(draft.title)}`,
-    `${i18n.t(locale, 'admin_campaign_prize_description_label')}:`,
-    draft.description ? escapeHtml(draft.description) : escapeHtml(i18n.t(locale, 'admin_campaign_prize_description_empty')),
-  ].join('\n');
-};
-
-const waitForPromotionSelection = async (
-  conversation: BotConversation,
-  ctx: BotContext,
-  locale: string,
-  prompt: string,
-): Promise<number | null> => {
-  const promotions = await conversation.external(() => PromotionService.listPromotions());
-
-  if (promotions.length === 0) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_no_promotions'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    return null;
-  }
-
-  await ctx.reply(prompt, {
-    reply_markup: buildPromotionSelectionKeyboard(promotions, locale),
-  });
-
-  while (true) {
-    const nextCtx = await conversation.wait();
-    if (nextCtx.callbackQuery) {
-      const data = nextCtx.callbackQuery.data || '';
-      await nextCtx.answerCallbackQuery().catch(() => undefined);
-
-      if (data === 'admin_cancel') {
-        await nextCtx.reply(i18n.t(locale, 'admin_cancelled'), {
-          reply_markup: getAdminMenuKeyboard(locale),
-        });
-        return null;
-      }
-
-      if (data.startsWith('promotion_select:')) {
-        return Number(data.split(':')[1] || 0) || null;
-      }
-    }
-
-    const text = nextCtx.message?.text?.trim();
-    if (text && isCancelText(text, locale)) {
-      await nextCtx.reply(i18n.t(locale, 'admin_cancelled'), {
-        reply_markup: getAdminMenuKeyboard(locale),
-      });
-      return null;
-    }
-  }
-};
-
-export const showAdminPrizesList = async (ctx: BotContext, locale: string, page: number = 1) => {
-  const result = await PromotionService.listPrizesPage(page, PRIZES_PAGE_SIZE);
-  if (ctx.session) {
-    ctx.session.adminPrizeListPage = result.page;
-  }
-
-  if (result.total === 0) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prizes_empty'), {
-      reply_markup: getAdminPrizesKeyboard([], result.page, result.totalPages, locale),
-    });
-    return;
-  }
-
-  await ctx.reply(buildAdminPrizesListText(locale, result.total, result.page, result.totalPages), {
-    reply_markup: getAdminPrizesKeyboard(result.data, result.page, result.totalPages, locale),
-  });
-};
-
-export const showAdminPrizeDetailCard = async (
-  ctx: BotContext,
-  locale: string,
-  prizeId: number,
-) => {
-  const prize = await PromotionService.getPrizeById(prizeId);
-  if (!prize) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_not_found'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    return;
-  }
-
-  const summary = buildAdminPrizeSummary(prize, locale);
-  const keyboard = getAdminPrizeDetailKeyboard(prize.id, Boolean(prize.image_object_key), prize.is_active, locale);
-  const image = await getPrizeImageInput(prize);
-
-  if (image) {
-    try {
-      await ctx.replyWithPhoto(image, {
-        caption: summary,
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-      });
-      return;
-    } catch {
-      logger.warn('Prize detail caption fallback triggered.');
-    }
-  }
-
-  await ctx.reply(summary, {
-    parse_mode: 'HTML',
-    reply_markup: keyboard,
-  });
-};
-
-export const showAdminWinnerPrizeSelection = async (
-  ctx: BotContext,
-  locale: string,
-  couponCode: string,
-  prizes: PromotionPrize[],
-) => {
-  await ctx.reply(i18n.t(locale, 'admin_campaign_choose_winner_prize'), {
-    reply_markup: getAdminWinnerPrizeSelectionKeyboard(couponCode, prizes, locale),
-  });
-};
-
-export async function adminCouponSearchConversation(
-  conversation: BotConversation,
-  ctx: BotContext,
-) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
-
-  await ctx.reply(i18n.t(locale, 'admin_campaign_coupon_search_prompt'));
-  const inputCtx = await conversation.waitFor('message:text');
-  const code = inputCtx.message.text.trim();
-  const coupon = await conversation.external(() => CouponService.findCouponByCode(code));
-
-  if (!coupon) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_coupon_not_found'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    return;
-  }
-
-  const name = [coupon.first_name, coupon.last_name].filter(Boolean).join(' ') || 'Unknown';
-  const promotion = locale === 'ru' ? coupon.promotion_title_ru : coupon.promotion_title_uz;
-
-  let message = `<b>${escapeHtml(i18n.t(locale, 'admin_campaign_coupon_detail_header'))}</b>\n\n`;
-  message += `🎟 <code>${escapeHtml(coupon.code)}</code>\n`;
-  message += `👤 ${escapeHtml(name)}\n`;
-  message += `📱 ${escapeHtml(coupon.phone_number || '-')}\n`;
-  message += `📌 ${escapeHtml(coupon.source_type)}\n`;
-  message += `📅 ${escapeHtml(formatDateForLocale(coupon.expires_at, locale))}\n`;
-  message += `🔖 ${escapeHtml(coupon.status)}\n`;
-  if (promotion) {
-    message += `🎯 ${escapeHtml(promotion)}\n`;
-  }
-
-  await ctx.reply(message, {
-    parse_mode: 'HTML',
-    reply_markup:
-      coupon.status === 'active' ? getCouponAdminKeyboard(coupon.code, locale) : getAdminMenuKeyboard(locale),
-  });
-}
-
 export async function adminPromotionCreateConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
+  const locale = await getLocaleFromConversation(conversation);
   const draft: PromotionDraft = {
     slug: '',
     title_uz: '',
@@ -961,39 +698,16 @@ export async function adminPromotionCreateConversation(
     break;
   }
 
-  const titleUz = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_title_uz'));
-  if (titleUz === null || titleUz === SKIP_SYMBOL) {
-    return;
+  for (const field of ['title_uz', 'title_ru'] as const) {
+    const value = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_' + field));
+    if (value === null || value === SKIP_SYMBOL) return;
+    draft[field] = value;
   }
-  draft.title_uz = titleUz;
-
-  const titleRu = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_title_ru'));
-  if (titleRu === null || titleRu === SKIP_SYMBOL) {
-    return;
+  for (const field of ['about_uz', 'about_ru'] as const) {
+    const value = await waitForRichTextMessage(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_' + field));
+    if (value === null) return;
+    draft[field] = value;
   }
-  draft.title_ru = titleRu;
-
-  const aboutUz = await waitForRichTextMessage(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_about_uz'),
-  );
-  if (aboutUz === null) {
-    return;
-  }
-  draft.about_uz = aboutUz;
-
-  const aboutRu = await waitForRichTextMessage(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_about_ru'),
-  );
-  if (aboutRu === null) {
-    return;
-  }
-  draft.about_ru = aboutRu;
 
   const image = await waitForOptionalImage(
     conversation,
@@ -1006,27 +720,11 @@ export async function adminPromotionCreateConversation(
   }
   draft.image = image === SKIP_SYMBOL ? null : image;
 
-  const startsAt = await waitForOptionalDate(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_starts_at'),
-  );
-  if (startsAt === null) {
-    return;
+  for (const field of ['starts_at', 'ends_at'] as const) {
+    const value = await waitForOptionalDate(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_' + field));
+    if (value === null) return;
+    draft[field] = value === SKIP_SYMBOL ? null : value;
   }
-  draft.starts_at = startsAt === SKIP_SYMBOL ? null : startsAt;
-
-  const endsAt = await waitForOptionalDate(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_ends_at'),
-  );
-  if (endsAt === null) {
-    return;
-  }
-  draft.ends_at = endsAt === SKIP_SYMBOL ? null : endsAt;
 
   const isActive = await waitForActiveState(
     conversation,
@@ -1039,15 +737,13 @@ export async function adminPromotionCreateConversation(
   }
   draft.is_active = isActive;
 
-  draft.assign_coupons = false;
-
   const warningAccepted = await reviewLongContentWarning(conversation, ctx, locale, draft);
   if (!warningAccepted) {
     return;
   }
   await sendDraftPreview(ctx, locale, draft);
   await sendDraftConfirmation(ctx, locale, draft);
-  const confirmed = await askConfirmSave(conversation, ctx, locale);
+  const confirmed = await askConfirmSave(conversation, locale);
 
   if (!confirmed) {
     return;
@@ -1085,9 +781,10 @@ export async function adminPromotionEditConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const adminSession = await conversation.external((c) => c.session);
-  const locale = adminSession?.__language_code || 'uz';
-  const target = adminSession?.adminPromotionEditTarget;
+  const { locale, target } = await conversation.external(({ session }) => ({
+    locale: session?.__language_code || 'uz',
+    target: session?.adminPromotionEditTarget,
+  }));
 
   if (!target) {
     await ctx.reply(i18n.t(locale, 'admin_error'), {
@@ -1096,14 +793,15 @@ export async function adminPromotionEditConversation(
     return;
   }
 
+  const clearTarget = () => conversation.external(({ session }) => {
+    session.adminPromotionEditTarget = undefined;
+  });
   const promotion = await conversation.external(() => PromotionService.getPromotionForAdmin(target.promotionId));
   if (!promotion) {
     await ctx.reply(i18n.t(locale, 'campaign_promotion_not_found'), {
       reply_markup: getAdminMenuKeyboard(locale),
     });
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+    await clearTarget();
     return;
   }
 
@@ -1115,9 +813,7 @@ export async function adminPromotionEditConversation(
       while (true) {
         const slug = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_slug'));
         if (slug === null || slug === SKIP_SYMBOL) {
-          await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+          await clearTarget();
           return;
         }
         if (!slugPattern.test(slug)) {
@@ -1140,58 +836,14 @@ export async function adminPromotionEditConversation(
       }
       break;
     }
-    case 'title_uz': {
-      const value = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_title_uz'));
-      if (value === null || value === SKIP_SYMBOL) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.title_uz = value;
-      break;
-    }
-    case 'title_ru': {
-      const value = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_title_ru'));
-      if (value === null || value === SKIP_SYMBOL) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.title_ru = value;
-      break;
-    }
-    case 'about_uz': {
-      const value = await waitForRichTextMessage(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_about_uz'),
-      );
-      if (value === null) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.about_uz = value;
-      break;
-    }
+    case 'title_uz':
+    case 'title_ru':
+    case 'about_uz':
     case 'about_ru': {
-      const value = await waitForRichTextMessage(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_about_ru'),
-      );
-      if (value === null) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.about_ru = value;
+      const read = target.field.startsWith('title_') ? waitForText : waitForRichTextMessage;
+      const value = await read(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_' + target.field));
+      if (value === null || value === SKIP_SYMBOL) return clearTarget();
+      update[target.field] = value;
       break;
     }
     case 'cover_image': {
@@ -1202,15 +854,11 @@ export async function adminPromotionEditConversation(
         i18n.t(locale, 'admin_campaign_edit_prompt_image'),
       );
       if (value === null) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+        await clearTarget();
         return;
       }
       if (value === SKIP_SYMBOL) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+        await clearTarget();
         await ctx.reply(i18n.t(locale, 'admin_cancelled'), {
           reply_markup: getAdminMenuKeyboard(locale),
         });
@@ -1219,36 +867,11 @@ export async function adminPromotionEditConversation(
       imageUpdate = value;
       break;
     }
-    case 'starts_at': {
-      const value = await waitForOptionalDate(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_starts_at'),
-      );
-      if (value === null) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.starts_at = value === SKIP_SYMBOL ? null : value;
-      break;
-    }
+    case 'starts_at':
     case 'ends_at': {
-      const value = await waitForOptionalDate(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_ends_at'),
-      );
-      if (value === null) {
-        await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-        return;
-      }
-      update.ends_at = value === SKIP_SYMBOL ? null : value;
+      const value = await waitForOptionalDate(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_' + target.field));
+      if (value === null) return clearTarget();
+      update[target.field] = value === SKIP_SYMBOL ? null : value;
       break;
     }
     case 'assign_coupons': {
@@ -1277,18 +900,14 @@ export async function adminPromotionEditConversation(
 
   const warningAccepted = await reviewLongContentWarning(conversation, ctx, locale, previewDraft);
   if (!warningAccepted) {
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+    await clearTarget();
     return;
   }
   await sendDraftPreview(ctx, locale, previewDraft);
   await sendDraftConfirmation(ctx, locale, previewDraft);
-  const confirmed = await askConfirmSave(conversation, ctx, locale);
+  const confirmed = await askConfirmSave(conversation, locale);
   if (!confirmed) {
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
+    await clearTarget();
     return;
   }
 
@@ -1311,260 +930,6 @@ export async function adminPromotionEditConversation(
       reply_markup: getAdminMenuKeyboard(locale),
     });
   } finally {
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPromotionEditTarget = undefined;
-    });
-  }
-}
-
-export async function adminPrizeCreateConversation(
-  conversation: BotConversation,
-  ctx: BotContext,
-) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
-  const draft: PrizeDraft = {
-    promotion_id: 0,
-    title: '',
-    description: null,
-    image: null,
-    is_active: true,
-  };
-
-  const promotionId = await waitForPromotionSelection(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_prize_promotion'),
-  );
-  if (!promotionId) {
-    return;
-  }
-  draft.promotion_id = promotionId;
-
-  const title = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_ask_prize_title'));
-  if (title === null || title === SKIP_SYMBOL) {
-    return;
-  }
-  draft.title = title;
-
-  const description = await waitForText(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_prize_description'),
-    { skipAllowed: true },
-  );
-  if (description === null) {
-    return;
-  }
-  draft.description = description === SKIP_SYMBOL ? null : description;
-
-  const image = await waitForOptionalImage(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_prize_image'),
-  );
-  if (image === null) {
-    return;
-  }
-  draft.image = image === SKIP_SYMBOL ? null : image;
-
-  const isActive = await waitForActiveState(
-    conversation,
-    ctx,
-    locale,
-    i18n.t(locale, 'admin_campaign_ask_is_active'),
-  );
-  if (isActive === null) {
-    return;
-  }
-  draft.is_active = isActive;
-
-  const promotion = await conversation.external(() => PromotionService.getPromotionById(draft.promotion_id));
-  if (!promotion) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_no_promotions'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    return;
-  }
-
-  await ctx.reply(buildPrizeDraftSummary(draft, promotion, locale), {
-    parse_mode: 'HTML',
-    reply_markup: getConfirmKeyboard(locale),
-  });
-  const confirmed = await askConfirmSave(conversation, ctx, locale);
-  if (!confirmed) {
-    return;
-  }
-
-  try {
-    const created = await conversation.external(() => PromotionService.createPrize({
-      promotion_id: draft.promotion_id,
-      title: draft.title,
-      description: draft.description,
-      is_active: draft.is_active,
-    }));
-    if (draft.image) {
-      await conversation.external(() => PromotionService.replacePrizeImage(created.id, draft.image!));
-    }
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_created'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    await showAdminPrizeDetailCard(ctx, locale, created.id);
-  } catch (error) {
-    logger.error('Error creating prize:', error);
-    await ctx.reply(i18n.t(locale, 'admin_error'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-  }
-}
-
-export async function adminPrizeEditConversation(
-  conversation: BotConversation,
-  ctx: BotContext,
-) {
-  const adminSession = await conversation.external((c) => c.session);
-  const locale = adminSession?.__language_code || 'uz';
-  const target = adminSession?.adminPrizeEditTarget;
-
-  if (!target) {
-    await ctx.reply(i18n.t(locale, 'admin_error'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    return;
-  }
-
-  const prize = await conversation.external(() => PromotionService.getPrizeById(target.prizeId));
-  if (!prize) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_not_found'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPrizeEditTarget = undefined;
-    });
-    return;
-  }
-
-  const update: UpdatePrizeInput = {};
-  let imageUpdate: PromotionImageInput | null | typeof SKIP_SYMBOL = SKIP_SYMBOL;
-
-  switch (target.field) {
-    case 'promotion_id': {
-      const promotionId = await waitForPromotionSelection(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_prize_promotion'),
-      );
-      if (!promotionId) {
-        await conversation.external((c) => {
-          if (c.session) c.session.adminPrizeEditTarget = undefined;
-        });
-        return;
-      }
-      update.promotion_id = promotionId;
-      break;
-    }
-    case 'title': {
-      const title = await waitForText(conversation, ctx, locale, i18n.t(locale, 'admin_campaign_edit_prompt_prize_title'));
-      if (title === null || title === SKIP_SYMBOL) {
-        await conversation.external((c) => {
-          if (c.session) c.session.adminPrizeEditTarget = undefined;
-        });
-        return;
-      }
-      update.title = title;
-      break;
-    }
-    case 'description': {
-      const description = await waitForText(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_prize_description'),
-        { skipAllowed: true },
-      );
-      if (description === null) {
-        await conversation.external((c) => {
-          if (c.session) c.session.adminPrizeEditTarget = undefined;
-        });
-        return;
-      }
-      update.description = description === SKIP_SYMBOL ? null : description;
-      break;
-    }
-    case 'image': {
-      imageUpdate = await waitForOptionalImage(
-        conversation,
-        ctx,
-        locale,
-        i18n.t(locale, 'admin_campaign_edit_prompt_prize_image'),
-      );
-      if (imageUpdate === null) {
-        await conversation.external((c) => {
-          if (c.session) c.session.adminPrizeEditTarget = undefined;
-        });
-        return;
-      }
-      break;
-    }
-  }
-
-  const preview: PrizeDraft = {
-    promotion_id: update.promotion_id ?? prize.promotion_id,
-    title: update.title ?? prize.title,
-    description: update.description === undefined ? prize.description ?? null : update.description,
-    image: imageUpdate && imageUpdate !== SKIP_SYMBOL ? imageUpdate : null,
-    is_active: prize.is_active,
-  };
-
-  const promotion = await conversation.external(() => PromotionService.getPromotionById(preview.promotion_id));
-  if (!promotion) {
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_no_promotions'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPrizeEditTarget = undefined;
-    });
-    return;
-  }
-
-  const previewHasImage =
-    imageUpdate === SKIP_SYMBOL
-      ? Boolean(prize.image_object_key)
-      : Boolean(imageUpdate);
-
-  await ctx.reply(buildPrizeDraftSummary(preview, promotion, locale, previewHasImage), {
-    parse_mode: 'HTML',
-    reply_markup: getConfirmKeyboard(locale),
-  });
-  const confirmed = await askConfirmSave(conversation, ctx, locale);
-  if (!confirmed) {
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPrizeEditTarget = undefined;
-    });
-    return;
-  }
-
-  try {
-    await conversation.external(() => PromotionService.updatePrize(prize.id, update));
-    if (imageUpdate && imageUpdate !== SKIP_SYMBOL) {
-      await conversation.external(() => PromotionService.replacePrizeImage(prize.id, imageUpdate));
-    }
-    await ctx.reply(i18n.t(locale, 'admin_campaign_prize_updated'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-    await showAdminPrizeDetailCard(ctx, locale, prize.id);
-  } catch (error) {
-    logger.error('Error updating prize:', error);
-    await ctx.reply(i18n.t(locale, 'admin_error'), {
-      reply_markup: getAdminMenuKeyboard(locale),
-    });
-  } finally {
-    await conversation.external((c) => {
-      if (c.session) c.session.adminPrizeEditTarget = undefined;
-    });
+    await clearTarget();
   }
 }

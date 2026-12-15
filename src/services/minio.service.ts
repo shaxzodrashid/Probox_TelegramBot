@@ -147,29 +147,16 @@ class MinioServiceClass {
     objectName: string,
     streamOrBuffer: Buffer | Readable,
     metaData: Minio.ItemBucketMetadata = {},
-  ): Promise<any> {
+  ) {
     try {
       logger.info(`[MINIO] uploadFile: uploading object ${objectName} to bucket ${this.bucket}`);
-      let result;
-      if (Buffer.isBuffer(streamOrBuffer)) {
-        result = await this.client.putObject(
-          this.bucket,
-          objectName,
-          streamOrBuffer,
-          streamOrBuffer.length,
-          metaData,
-        );
-      } else {
-        // for streams without known length, we might need to pass size as undefined or skip it according to types
-        // Using any to bypass TS complaining about overloaded signatures
-        result = await (this.client.putObject as any)(
-          this.bucket,
-          objectName,
-          streamOrBuffer,
-          undefined,
-          metaData,
-        );
-      }
+      const result = await this.client.putObject(
+        this.bucket,
+        objectName,
+        streamOrBuffer,
+        Buffer.isBuffer(streamOrBuffer) ? streamOrBuffer.length : undefined,
+        metaData,
+      );
       logger.info(`[MINIO] Successfully uploaded ${objectName}`);
       return result;
     } catch (error) {
@@ -238,94 +225,37 @@ class MinioServiceClass {
     }
   }
 
-  /**
-   * Special helper for passport uploads: deletes old passports for this user and saves the new one(s).
-   * Path format: passports/USER_ID/passport_DATETIME_FILENAME.jpg (or just fixed name if user prefers)
-   * We will use a folder structure to "distinguish" them easily.
-   * passports/USER_ID/photo.jpg
-   */
+  private async replacePhotos(folder: string, images: Buffer[], filename: (index: number) => string) {
+    // Decode one full-resolution image at a time. Validate/compress all inputs
+    // before clearing a customer's previous photos.
+    const compressed: Buffer[] = [];
+    for (const image of images) {
+      compressed.push(await sharp(image).jpeg({ quality: 50, mozjpeg: true }).toBuffer());
+    }
+    await this.deleteFilesByPrefix(folder);
+    for (const [index, image] of compressed.entries()) {
+      await this.uploadFile(folder + filename(index), image);
+    }
+  }
+
   async uploadUserPassport(
     telegramId: number,
     buffers: Buffer | Buffer[],
     userDetails?: { first_name?: string; last_name?: string },
   ): Promise<void> {
-    const folder = `passports/${telegramId}/`;
-
-    try {
-      // 1. Delete existing passport files for this user
-      await this.deleteFilesByPrefix(folder);
-
-      const bufferArray = Array.isArray(buffers) ? buffers : [buffers];
-      const namePart = userDetails
-        ? `_${userDetails.first_name || ''}_${userDetails.last_name || ''}`.replace(
-            /[^a-zA-Z0-9]/g,
-            '_',
-          )
-        : '';
-
-      await Promise.all(
-        bufferArray.map(async (buffer, i) => {
-          // 2. Generate descriptive filename
-          const filename = `${folder}passport${namePart}_${i + 1}.jpg`;
-
-          // 3. Compress image before upload
-          logger.info(`[MINIO] Compressing image ${i + 1} for user ${telegramId}...`);
-          const compressedBuffer = await sharp(buffer)
-            .jpeg({ quality: 50, mozjpeg: true })
-            .toBuffer();
-
-          logger.info(
-            `[MINIO] Compression done: ${buffer.length} -> ${compressedBuffer.length} bytes`,
-          );
-
-          // 4. Upload compressed one
-          await this.uploadFile(filename, compressedBuffer);
-          logger.info(
-            `[MINIO] Handled passport update for user ${telegramId}: old deleted, new compressed and uploaded as ${filename}`,
-          );
-        }),
-      );
-    } catch (error) {
-      logger.error(
-        `[MINIO] Failed to handle user passport update for ${telegramId} via ${this.describeTarget()}: ${error}`,
-      );
-      throw error;
-    }
+    const namePart = userDetails
+      ? `_${userDetails.first_name || ''}_${userDetails.last_name || ''}`.replace(/[^a-zA-Z0-9]/g, '_')
+      : '';
+    await this.replacePhotos(
+      `passports/${telegramId}/`,
+      Array.isArray(buffers) ? buffers : [buffers],
+      (index) => `passport${namePart}_${index + 1}.jpg`,
+    );
   }
 
-  /**
-   * Special helper for face ID uploads: deletes old face IDs for this user and saves the new one.
-   * Path format: face_id/USER_ID/face_id_DATETIME.jpg
-   */
   async uploadFaceId(telegramId: number, buffer: Buffer): Promise<void> {
-    const folder = `face_id/${telegramId}/`;
-
-    try {
-      // 1. Delete existing face ID files for this user
-      await this.deleteFilesByPrefix(folder);
-
-      // 2. Generate filename
-      const filename = `${folder}face_id_${Date.now()}.jpg`;
-
-      // 3. Compress image before upload
-      logger.info(`[MINIO] Compressing face ID image for user ${telegramId}...`);
-      const compressedBuffer = await sharp(buffer).jpeg({ quality: 50, mozjpeg: true }).toBuffer();
-
-      logger.info(`[MINIO] Compression done: ${buffer.length} -> ${compressedBuffer.length} bytes`);
-
-      // 4. Upload compressed one
-      await this.uploadFile(filename, compressedBuffer);
-      logger.info(
-        `[MINIO] Handled face ID upload for user ${telegramId}: old deleted, new compressed and uploaded as ${filename}`,
-      );
-    } catch (error) {
-      logger.error(
-        `[MINIO] Failed to handle face ID upload for ${telegramId} via ${this.describeTarget()}: ${error}`,
-      );
-      throw error;
-    }
+    await this.replacePhotos(`face_id/${telegramId}/`, [buffer], () => `face_id_${Date.now()}.jpg`);
   }
 }
 
-// Export singleton instance
 export const minioService = new MinioServiceClass();

@@ -1,3 +1,4 @@
+import { getLocaleFromConversation } from '../utils/locale';
 import { BotConversation, BotContext } from '../types/context';
 import { InlineKeyboard } from 'grammy';
 import {
@@ -362,8 +363,7 @@ const formatScheduleSummary = (
  * Allows admins to send messages to all users or a single user
  */
 export async function adminBroadcastConversation(conversation: BotConversation, ctx: BotContext) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
+  const locale = await getLocaleFromConversation(conversation);
   const adminId = ctx.from!.id;
 
   // Check if there's already a broadcast in progress
@@ -670,9 +670,10 @@ export async function adminScheduledBroadcastEditConversation(
   conversation: BotConversation,
   ctx: BotContext,
 ) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
-  const target = session?.adminScheduledBroadcastEditTarget;
+  const { locale, target } = await conversation.external(({ session }) => ({
+    locale: session?.__language_code || 'uz',
+    target: session?.adminScheduledBroadcastEditTarget,
+  }));
 
   if (!target) {
     await ctx.reply(i18n.t(locale, 'admin_error'), {
@@ -754,8 +755,7 @@ export async function adminScheduledBroadcastEditConversation(
  * Allows admins to search for users
  */
 export async function adminSearchConversation(conversation: BotConversation, ctx: BotContext) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
+  const locale = await getLocaleFromConversation(conversation);
 
   // Ask for search term
   await ctx.reply(i18n.t(locale, 'admin_search_prompt'), {
@@ -810,9 +810,10 @@ export async function adminSearchConversation(conversation: BotConversation, ctx
  * Allows admins to send a message to a specific user
  */
 export async function adminSendMessageConversation(conversation: BotConversation, ctx: BotContext) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
-  const targetUserId = session?.adminSendTargetUser;
+  const { locale, targetUserId } = await conversation.external(({ session }) => ({
+    locale: session?.__language_code || 'uz',
+    targetUserId: session?.adminSendTargetUser,
+  }));
 
   if (!targetUserId) {
     await ctx.reply(i18n.t(locale, 'admin_error'));
@@ -870,8 +871,7 @@ export async function adminSendMessageConversation(conversation: BotConversation
 }
 
 export async function adminAddBranchConversation(conversation: BotConversation, ctx: BotContext) {
-  const session = await conversation.external((c) => c.session);
-  const locale = session?.__language_code || 'uz';
+  const locale = await getLocaleFromConversation(conversation);
   const cancelText = i18n.t(locale, 'admin_cancel');
   const cancelKeyboard = getAdminCancelKeyboard(locale);
 

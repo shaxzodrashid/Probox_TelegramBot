@@ -1,24 +1,23 @@
 const TASHKENT_TIME_ZONE = 'Asia/Tashkent';
 
-const getFormatterParts = (date: Date) => {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TASHKENT_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+const formatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TASHKENT_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
 
-  return formatter.formatToParts(date).reduce<Record<string, string>>((acc, part) => {
+const getFormatterParts = (date: Date) =>
+  formatter.formatToParts(date).reduce<Record<string, string>>((acc, part) => {
     if (part.type !== 'literal') {
       acc[part.type] = part.value;
     }
     return acc;
   }, {});
-};
 
 export const getTashkentTimeZone = (): string => TASHKENT_TIME_ZONE;
 
@@ -37,11 +36,13 @@ export const getTashkentDateKey = (date: Date = new Date()): string => {
   return `${parts.year}-${parts.month}-${parts.day}`;
 };
 
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: TASHKENT_TIME_ZONE,
+  weekday: 'short',
+});
+
 export const getTashkentWeekDay = (date: Date = new Date()): number => {
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: TASHKENT_TIME_ZONE,
-    weekday: 'short',
-  }).format(date);
+  const weekday = weekdayFormatter.format(date);
 
   return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday);
 };
@@ -51,37 +52,36 @@ export const getTashkentTimeKey = (date: Date = new Date()): string => {
   return `${parts.hour}:${parts.minute}`;
 };
 
-export const formatDateForLocale = (date: Date | string, locale: string): string => {
-  const target = typeof date === 'string' ? new Date(date) : date;
-  if (Number.isNaN(target.getTime())) {
-    return String(date);
-  }
-
-  return new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'uz-UZ', {
+function localizedDateFormatters(locale: string) {
+  const options: Intl.DateTimeFormatOptions = {
     timeZone: TASHKENT_TIME_ZONE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
-  }).format(target);
-};
+  };
+  return {
+    date: new Intl.DateTimeFormat(locale, options),
+    dateTime: new Intl.DateTimeFormat(locale, {
+      ...options,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }),
+  };
+}
 
-export const formatDateTimeForLocale = (date: Date | string | null | undefined, locale: string): string => {
-  if (!date) {
-    return '-';
-  }
+const ru = localizedDateFormatters('ru-RU');
+const uz = localizedDateFormatters('uz-UZ');
 
+function format(date: Date | string, formatter: Intl.DateTimeFormat): string {
   const target = typeof date === 'string' ? new Date(date) : date;
-  if (Number.isNaN(target.getTime())) {
-    return String(date);
-  }
+  return Number.isNaN(target.getTime()) ? String(date) : formatter.format(target);
+}
 
-  return new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'uz-UZ', {
-    timeZone: TASHKENT_TIME_ZONE,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(target);
-};
+export const formatDateForLocale = (date: Date | string, locale: string): string =>
+  format(date, (locale === 'ru' ? ru : uz).date);
+
+export const formatDateTimeForLocale = (
+  date: Date | string | null | undefined,
+  locale: string,
+): string => (date ? format(date, (locale === 'ru' ? ru : uz).dateTime) : '-');

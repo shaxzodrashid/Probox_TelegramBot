@@ -5,7 +5,6 @@ import {
     SupportMessageSenderType,
     SupportTicket,
     SupportTicketMessage,
-    SupportTicketWithUser,
 } from '../../types/support.types';
 import { logger } from '../../utils/logger';
 import { redisService } from '../../redis/redis.service';
@@ -423,32 +422,6 @@ export class SupportService {
 
         logger.info(`Ticket ${ticketId} closed`);
         return true;
-    }
-
-    /**
-     * Get all support tickets with user details (for export)
-     */
-    static async getAllTickets(): Promise<SupportTicketWithUser[]> {
-        const tickets = await db('support_tickets')
-            .join('users', 'support_tickets.user_telegram_id', 'users.telegram_id')
-            .select(
-                'support_tickets.*',
-                'users.first_name',
-                'users.last_name',
-                'users.phone_number'
-            )
-            .orderBy('support_tickets.created_at', 'desc');
-        return tickets
-            .map((ticket: SupportTicketWithUser) => {
-                const normalizedTicket = this.normalizeTicket(ticket);
-                return normalizedTicket
-                    ? {
-                        ...ticket,
-                        ...normalizedTicket,
-                    }
-                    : null;
-            })
-            .filter((ticket): ticket is SupportTicketWithUser => Boolean(ticket));
     }
 
     /**

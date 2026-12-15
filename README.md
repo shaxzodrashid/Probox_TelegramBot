@@ -99,6 +99,49 @@ src/
 - `npm run lint` - Run ESLint for code quality checks.
 - `npm run format` - Format code using Prettier.
 
+## Memory checks
+
+Run from the repository root with dependencies installed. The checks use sample images,
+generated records and stubbed services. They never start polling or run migrations.
+
+```sh
+npm run build
+npm test
+npm run test:memory -- --mixed
+```
+
+The mixed check uses the compiled app and real OCR, face detection and XLSX generation.
+Each of three rounds runs two passport scans, a face check, an export of 100,000 users
+and 100,001 tickets, and eight 16 MiB PDF transfers with two destinations each.
+It fails when the sum of the peak resident memory of the parent and the largest image
+worker reaches 1,000,000,000 bytes. Only one worker runs at a time. The peaks can
+occur at different times, so this sum is conservative. Omit `-- --mixed` for a short check.
+
+To test a built image in isolation, run the following on a build host with spare RAM.
+Overriding the entrypoint skips production migrations and bot startup.
+
+```sh
+docker build -t probox-bot:memory-check .
+docker run --rm --network none --memory=950m --memory-swap=950m \
+  --entrypoint node probox-bot:memory-check test/memory.cjs --mixed
+```
+
+For a live check, run `docker stats probox_bot probox_redis probox_postgres` during
+normal traffic, scans and exports. The target applies to the bot container including
+its workers. Redis and PostgreSQL have separate memory usage. The offline check
+does not measure Linux page cache, production data or external services.
+
+### Runtime behavior
+
+- Image recognition uses one short-lived process at a time. Only the analysis copy is
+  resized. Confirmation resolves the Telegram file IDs again for the original photos.
+- Conversation replay uses Redis keys prefixed with `conversation:` and the same
+  three-day inactivity timeout as user sessions. Increment the storage version in
+  `src/bot.ts` when changing the order of replayed conversation operations.
+- Exports and PDF delivery need writable temporary space. Files are removed after
+  delivery or failure. The Docker entrypoint runs compiled migrations using their
+  original TypeScript names in the Knex history.
+
 ## HTTP API
 
 The project now includes a versioned HTTP API running alongside the Telegram bot.

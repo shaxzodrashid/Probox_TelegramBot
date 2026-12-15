@@ -1,5 +1,7 @@
 import { couponRetirementMiddleware } from './middlewares/coupon-retirement.middleware';
-import { Bot, session } from 'grammy';
+import { deserialize, serialize } from 'node:v8';
+import { session } from 'grammy';
+import { bot } from './telegram';
 import { conversations, createConversation } from '@grammyjs/conversations';
 import { BotContext, SessionData } from './types/context';
 import { i18n } from './i18n';
@@ -14,19 +16,15 @@ import { ProboxLoginClient } from './services/probox-login.service';
 import { startHandler } from './handlers/start.handler';
 import { helpHandler, aboutHandler } from './handlers/help.handler';
 import {
-  contractsHandler,
   contractsPaginationHandler,
   contractDetailHandler,
   backToContractsHandler,
   backToMenuHandler,
   downloadPdfHandler,
   contractSelectionHandler,
-  backFromContractsToMenuHandler,
 } from './handlers/contracts.handler';
 import {
-  paymentsHandler,
   paymentSelectionHandler,
-  backFromPaymentsToMenuHandler,
 } from './handlers/payments.handler';
 import { registrationConversation } from './conversations/registration.conversation';
 import {
@@ -43,9 +41,6 @@ import {
   adminAddBranchConversation,
 } from './conversations/admin.conversation';
 import {
-  adminCouponSearchConversation,
-  adminPrizeCreateConversation,
-  adminPrizeEditConversation,
   adminPromotionCreateConversation,
   adminPromotionEditConversation,
 } from './conversations/admin-campaign.conversation';
@@ -58,7 +53,6 @@ import {
   adminFaqEditConversation,
 } from './conversations/admin-faq.conversation';
 import { branchesConversation } from './conversations/branches.conversation';
-import { supportHandler } from './handlers/support.handler';
 import {
   handleReplyButton,
   handleCloseButton,
@@ -72,11 +66,8 @@ import {
   adminUserDetailHandler,
   adminBlockSupportHandler,
   adminUnblockSupportHandler,
-  adminStatsHandler,
-  adminExportHandler,
   adminBackToMenuHandler,
   adminBackToMainMenuHandler,
-  adminBroadcastHandler,
   adminScheduledBroadcastsHandler,
   adminScheduledBroadcastPageHandler,
   adminScheduledBroadcastDetailHandler,
@@ -89,26 +80,14 @@ import {
   adminBranchCreateHandler,
   adminBranchDeactivateConfirmHandler,
   adminBranchDeactivateHandler,
-  adminCampaignPromotionsHandler,
   adminPromotionPageHandler,
   adminPromotionDetailHandler,
   adminPromotionBackToListHandler,
   adminPromotionCreateHandler,
   adminPromotionEditHandler,
   adminPromotionToggleHandler,
-  adminPromotionAssignCouponsToggleHandler,
   adminPromotionArchiveHandler,
   adminPromotionImageRemoveHandler,
-  adminCampaignPrizesHandler,
-  adminPrizeBackToListHandler,
-  adminPrizeCreateHandler,
-  adminPrizeDeleteHandler,
-  adminPrizeDetailHandler,
-  adminPrizeEditHandler,
-  adminPrizeImageRemoveHandler,
-  adminPrizePageHandler,
-  adminPrizeToggleHandler,
-  adminCampaignTemplatesHandler,
   adminTemplateDetailHandler,
   adminTemplateToggleHandler,
   adminTemplateDeleteHandler,
@@ -116,12 +95,6 @@ import {
   adminTemplateEditHandler,
   adminTemplateBackToListHandler,
   adminTemplatePageHandler,
-  adminCampaignCouponSearchHandler,
-  adminCampaignCouponExportHandler,
-  adminCampaignCouponExportModeHandler,
-  adminCouponMarkWinnerHandler,
-  adminWinnerPrizeSelectHandler,
-  adminFaqSectionHandler,
   adminFaqCreateHandler,
   adminFaqResumeHandler,
   adminFaqPageHandler,
@@ -146,18 +119,8 @@ import {
   couponsHandler,
   promotionDetailHandler,
   promotionSelectionHandler,
-  promotionsHandler,
 } from './handlers/campaign.handler';
-import { branchesHandler } from './handlers/branches.handler';
 import {
-  ADMIN_PRIZE_BACK_TO_LIST_CALLBACK,
-  ADMIN_PRIZE_CREATE_CALLBACK,
-  ADMIN_PRIZE_DELETE_CALLBACK_PREFIX,
-  ADMIN_PRIZE_DETAIL_CALLBACK_PREFIX,
-  ADMIN_PRIZE_EDIT_CALLBACK_PREFIX,
-  ADMIN_PRIZE_IMAGE_REMOVE_CALLBACK_PREFIX,
-  ADMIN_PRIZE_PAGE_CALLBACK_PREFIX,
-  ADMIN_PRIZE_TOGGLE_CALLBACK_PREFIX,
   ADMIN_PROMOTION_ARCHIVE_CALLBACK_PREFIX,
   ADMIN_PROMOTION_BACK_TO_LIST_CALLBACK,
   ADMIN_PROMOTION_CREATE_CALLBACK,
@@ -166,9 +129,6 @@ import {
   ADMIN_PROMOTION_IMAGE_REMOVE_CALLBACK_PREFIX,
   ADMIN_PROMOTION_PAGE_CALLBACK_PREFIX,
   ADMIN_PROMOTION_TOGGLE_CALLBACK_PREFIX,
-  ADMIN_PROMOTION_ASSIGN_COUPONS_TOGGLE_CALLBACK_PREFIX,
-  ADMIN_WINNER_PRIZE_SELECT_CALLBACK_PREFIX,
-  ADMIN_COUPON_EXPORT_CALLBACK_PREFIX,
 } from './keyboards/campaign.keyboards';
 import {
   ADMIN_BRANCH_DEACTIVATE_CALLBACK_PREFIX,
@@ -201,13 +161,11 @@ import {
   changeNameHandler,
   changePhoneHandler,
   changeLanguageHandler,
-  addPassportHandler,
 } from './handlers/settings.handler';
 import { addPassportDataConversation } from './conversations/passport.conversation';
 import { logoutHandler } from './handlers/logout.handler';
 import { applicationHandler } from './handlers/application.handler';
 import { applicationConversation } from './conversations/application.conversation';
-import { exampleConversation } from './conversations/example.conversation';
 import { UserService } from './services/user.service';
 import { isApplicationRegistrationComplete } from './utils/application/application-payload.util';
 import {
@@ -223,7 +181,7 @@ import {
 import { getMainKeyboardByLocale } from './keyboards';
 import { FaqService } from './services/faq/faq.service';
 import { ErrorNotificationService } from './services/error-notification.service';
-import { resolveUiTextAction, routeUiTextAction } from './utils/formatting/ui-text-resolver';
+import { goBack, menuActions, resolveUiTextAction, routeUiTextAction } from './utils/formatting/ui-text-resolver';
 import {
   blockedUserAlertBackHandler,
   blockedUserDetailsHandler,
@@ -236,41 +194,12 @@ import {
 import { RedisAdapter } from '@grammyjs/storage-redis';
 import { redisService } from './redis/redis.service';
 
-export const bot = new Bot<BotContext>(config.BOT_TOKEN);
+export { bot };
 
-// Global API transformer to set default parse_mode to HTML
-bot.api.config.use((prev, method, payload, signal) => {
-  if (!payload || typeof payload !== 'object') {
-    return prev(method, payload, signal);
-  }
-
-  const methodsWithParseMode = [
-    'sendMessage',
-    'sendPhoto',
-    'sendVideo',
-    'sendAnimation',
-    'sendAudio',
-    'sendDocument',
-    'sendVoice',
-    'editMessageText',
-    'editMessageCaption',
-    'editMessageMedia',
-    'copyMessage',
-    'answerInlineQuery',
-  ];
-
-  if (methodsWithParseMode.includes(method) && !('parse_mode' in payload)) {
-    Object.assign(payload, { parse_mode: 'HTML' });
-  }
-
-  return prev(method, payload, signal);
-});
-
-// Middlewares
-
+const sessionTtl = 3 * 24 * 60 * 60;
 const storage = new RedisAdapter({
   instance: redisService.getClient(),
-  ttl: 3 * 24 * 60 * 60, // 3 days in seconds
+  ttl: sessionTtl,
 });
 
 bot.use(
@@ -283,7 +212,28 @@ bot.use(loggerMiddleware);
 bot.use(i18n);
 bot.use(sessionRestorerMiddleware);
 
-bot.use(conversations());
+// Keep incomplete conversations out of the process-wide default Map. Binary
+// serialization preserves dates, undefined and typed arrays during replay.
+const redis = redisService.getClient();
+bot.use(conversations({
+  storage: {
+    type: 'key',
+    prefix: 'conversation:',
+    version: 1,
+    adapter: {
+      async read(key) {
+        const bytes = await redis.getBuffer(key);
+        return bytes ? deserialize(bytes) : undefined;
+      },
+      async write(key, state) {
+        await redis.set(key, serialize(state), 'EX', sessionTtl);
+      },
+      async delete(key) {
+        await redis.del(key);
+      },
+    },
+  },
+}));
 bot.use(
   createTelegramAuthMiddleware(
     async (telegramId) => {
@@ -295,7 +245,6 @@ bot.use(
 );
 bot.use(couponRetirementMiddleware);
 
-bot.use(createConversation(exampleConversation));
 bot.use(createConversation(registrationConversation));
 bot.use(createConversation(changeNameConversation));
 bot.use(createConversation(changePhoneConversation));
@@ -306,9 +255,6 @@ bot.use(createConversation(adminScheduledBroadcastEditConversation));
 bot.use(createConversation(adminSearchConversation));
 bot.use(createConversation(adminSendMessageConversation));
 bot.use(createConversation(adminAddBranchConversation));
-bot.use(createConversation(adminCouponSearchConversation));
-bot.use(createConversation(adminPrizeCreateConversation));
-bot.use(createConversation(adminPrizeEditConversation));
 bot.use(createConversation(adminPromotionCreateConversation));
 bot.use(createConversation(adminPromotionEditConversation));
 bot.use(createConversation(adminTemplateCreateConversation));
@@ -447,7 +393,7 @@ bot.catch((err) => {
     if (e instanceof Error) {
       logger.error(e.stack || String(e));
     } else {
-      console.error(e);
+      logger.error('Update handler failed', e);
     }
   }
 
@@ -470,41 +416,9 @@ bot.callbackQuery('help', helpHandler);
 bot.callbackQuery('about', aboutHandler);
 bot.callbackQuery('start', startHandler);
 
-// Main menu handlers
-bot.filter(hears('menu_contracts'), contractsHandler);
-bot.filter(hears('menu_payments'), paymentsHandler);
-bot.filter(hears('menu_branches'), branchesHandler);
-bot.filter(hears('menu_settings'), settingsHandler);
-bot.filter(hears('menu_support'), supportHandler);
-bot.filter(hears('menu_promotions'), promotionsHandler);
-bot.filter(hears('menu_coupons'), couponsHandler);
-bot.filter(hears('menu_application'), async (ctx) => {
-  await applicationHandler(ctx);
-});
-bot.filter(hears('admin_menu'), adminMenuHandler);
-bot.filter(hears('admin_menu'), adminMenuHandler);
-
-// Admin panel handlers
-bot.filter(hears('admin_users'), adminUsersHandler);
-bot.filter(hears('admin_branches'), adminBranchesHandler);
-bot.filter(hears('admin_broadcast'), adminBroadcastHandler);
-bot.filter(hears('admin_scheduled_broadcasts'), adminScheduledBroadcastsHandler);
-bot.filter(hears('admin_stats'), adminStatsHandler);
-bot.filter(hears('admin_export'), adminExportHandler);
-bot.filter(hears('admin_campaign_promotions'), adminCampaignPromotionsHandler);
-bot.filter(hears('admin_campaign_prizes'), adminCampaignPrizesHandler);
-bot.filter(hears('admin_campaign_templates'), adminCampaignTemplatesHandler);
-bot.filter(hears('admin_campaign_coupon_search'), adminCampaignCouponSearchHandler);
-bot.filter(hears('admin_campaign_coupon_export'), adminCampaignCouponExportHandler);
-bot.filter(hears('admin_faqs'), adminFaqSectionHandler);
-bot.filter(hears('back_to_user_menu'), adminBackToMainMenuHandler);
-
-// Settings keyboard handlers
-bot.filter(hears('settings_change_name'), changeNameHandler);
-bot.filter(hears('settings_change_phone'), changePhoneHandler);
-bot.filter(hears('settings_change_language'), changeLanguageHandler);
-bot.filter(hears('settings_add_passport'), addPassportHandler);
-bot.filter(hears('application_start_passport_button'), addPassportHandler);
+for (const [key, handler] of Object.entries(menuActions)) {
+  bot.filter(hears(key), handler);
+}
 
 // Language selection handlers for both callback and keyboard
 const handleLanguageSelection = async (ctx: BotContext, lang: 'uz' | 'ru') => {
@@ -566,15 +480,7 @@ bot.on('message:text', async (ctx, next) => {
   await next();
 });
 
-// Back to menu from contracts/payments keyboard
-bot.filter(hears('back'), async (ctx) => {
-  // If payments are in session, clear payments and go back
-  if (ctx.session.payments && ctx.session.payments.length > 0) {
-    return backFromPaymentsToMenuHandler(ctx);
-  }
-  // Otherwise use contracts back handler
-  return backFromContractsToMenuHandler(ctx);
-});
+bot.filter(hears('back'), goBack);
 
 // Route stale or cross-locale reply-keyboard texts before support fallback.
 bot.on('message:text', async (ctx, next) => {
@@ -657,15 +563,6 @@ bot.callbackQuery(
   new RegExp(`^${ADMIN_SCHEDULED_TOGGLE_CALLBACK_PREFIX}\\d+$`),
   adminScheduledBroadcastToggleHandler,
 );
-bot.callbackQuery(/^admin_coupon_mark_winner:.+$/, adminCouponMarkWinnerHandler);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_WINNER_PRIZE_SELECT_CALLBACK_PREFIX}.+`),
-  adminWinnerPrizeSelectHandler,
-);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_COUPON_EXPORT_CALLBACK_PREFIX}(all|registered)$`),
-  adminCampaignCouponExportModeHandler,
-);
 bot.callbackQuery(/^promotion_detail:\d+$/, promotionDetailHandler);
 bot.callbackQuery('campaign_open_coupons', couponsHandler);
 bot.callbackQuery('campaign_back_to_promotions', campaignBackToPromotionsHandler);
@@ -688,10 +585,6 @@ bot.callbackQuery(
   adminPromotionToggleHandler,
 );
 bot.callbackQuery(
-  new RegExp(`^${ADMIN_PROMOTION_ASSIGN_COUPONS_TOGGLE_CALLBACK_PREFIX}\\d+$`),
-  adminPromotionAssignCouponsToggleHandler,
-);
-bot.callbackQuery(
   new RegExp(`^${ADMIN_PROMOTION_ARCHIVE_CALLBACK_PREFIX}\\d+$`),
   adminPromotionArchiveHandler,
 );
@@ -700,29 +593,6 @@ bot.callbackQuery(
   adminPromotionImageRemoveHandler,
 );
 bot.callbackQuery(ADMIN_PROMOTION_BACK_TO_LIST_CALLBACK, adminPromotionBackToListHandler);
-bot.callbackQuery(new RegExp(`^${ADMIN_PRIZE_PAGE_CALLBACK_PREFIX}\\d+$`), adminPrizePageHandler);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_PRIZE_DETAIL_CALLBACK_PREFIX}\\d+$`),
-  adminPrizeDetailHandler,
-);
-bot.callbackQuery(ADMIN_PRIZE_CREATE_CALLBACK, adminPrizeCreateHandler);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_PRIZE_EDIT_CALLBACK_PREFIX}\\d+:[a-z_]+$`),
-  adminPrizeEditHandler,
-);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_PRIZE_TOGGLE_CALLBACK_PREFIX}\\d+$`),
-  adminPrizeToggleHandler,
-);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_PRIZE_DELETE_CALLBACK_PREFIX}\\d+$`),
-  adminPrizeDeleteHandler,
-);
-bot.callbackQuery(
-  new RegExp(`^${ADMIN_PRIZE_IMAGE_REMOVE_CALLBACK_PREFIX}\\d+$`),
-  adminPrizeImageRemoveHandler,
-);
-bot.callbackQuery(ADMIN_PRIZE_BACK_TO_LIST_CALLBACK, adminPrizeBackToListHandler);
 bot.callbackQuery(
   new RegExp(`^${ADMIN_TEMPLATE_PAGE_CALLBACK_PREFIX}\\d+$`),
   adminTemplatePageHandler,
@@ -850,7 +720,7 @@ bot.on(['message:text', 'message:photo'], async (ctx) => {
 
   const isRegistrationActive = await redisService.exists(`registrationActive:${telegramId}`);
   if (isRegistrationActive) {
-    return; // Ignore while registration is waiting for phone/OTP input
+    return; // Ignore while registration is waiting for a shared contact
   }
 
   // Also ignore if it's a command (already handled by bot.command)

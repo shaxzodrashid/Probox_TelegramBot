@@ -1,6 +1,6 @@
 import { InlineKeyboard } from 'grammy';
 import { BotContext } from '../types/context';
-import { Contract } from '../data/contracts.mock';
+import type { Contract } from '../interfaces/contract.interface';
 import { getMainKeyboardByLocale } from '../keyboards';
 import { ContractService } from '../services/contract.service';
 import { User, UserService } from '../services/user.service';

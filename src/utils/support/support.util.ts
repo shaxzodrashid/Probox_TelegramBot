@@ -67,7 +67,6 @@ interface SupportAdminGroupCopy {
   fullTranscript: string;
   transcriptAttached: string;
   transcriptPreview: string;
-  transcriptSystemPrefix: string;
 }
 
 interface AdminGroupForwardResult {
@@ -114,7 +113,6 @@ const SUPPORT_ADMIN_GROUP_COPY: Record<SupportLocale, SupportAdminGroupCopy> = {
     fullTranscript: 'To‘liq transkript',
     transcriptAttached: 'To‘liq HTML transkript quyida yuboriladi.',
     transcriptPreview: 'Transkript',
-    transcriptSystemPrefix: 'Tizim',
   },
   ru: {
     title: 'Новое обращение',
@@ -131,7 +129,6 @@ const SUPPORT_ADMIN_GROUP_COPY: Record<SupportLocale, SupportAdminGroupCopy> = {
     fullTranscript: 'Полный транскрипт',
     transcriptAttached: 'Полный HTML-транскрипт будет отправлен ниже.',
     transcriptPreview: 'Транскрипт',
-    transcriptSystemPrefix: 'Система',
   },
 };
 
@@ -144,11 +141,6 @@ const buildApplicationFlowSystemMessage = (locale: SupportLocale): string =>
   locale === 'ru'
     ? 'AI-агент перевел обращение в сценарий подачи заявки: CRM application requested'
     : "AI yordamchi murojaatni ariza qoldirish jarayoniga o'tkazdi: CRM application requested";
-
-const localizeSystemSenderLabel = (locale: SupportLocale): string =>
-  locale === 'ru'
-    ? SUPPORT_ADMIN_GROUP_COPY.ru.transcriptSystemPrefix
-    : SUPPORT_ADMIN_GROUP_COPY.uz.transcriptSystemPrefix;
 
 const localizeEscalationReason = (locale: SupportLocale, reason: string): string => {
   const normalizedReason = reason.trim();
@@ -173,47 +165,6 @@ const localizeEscalationReason = (locale: SupportLocale, reason: string): string
     default:
       return normalizedReason;
   }
-};
-
-const getSenderLabel = (
-  senderType: SupportTicketMessage['sender_type'],
-  locale: SupportLocale = 'uz',
-): string => {
-  if (senderType === 'agent') {
-    return locale === 'ru' ? 'AI агент' : 'AI agent';
-  }
-
-  if (senderType === 'admin') {
-    return locale === 'ru' ? 'Администратор' : 'Admin';
-  }
-
-  if (senderType === 'system') {
-    return localizeSystemSenderLabel(locale);
-  }
-
-  return locale === 'ru' ? 'Пользователь' : 'Foydalanuvchi';
-};
-
-const formatTranscriptExcerpt = (
-  messages: SupportTicketMessage[] = [],
-  locale: SupportLocale = 'uz',
-  limit: number = 10,
-): string => {
-  if (messages.length === 0) {
-    return '';
-  }
-
-  return messages
-    .slice(-limit)
-    .map((message, index) => {
-      const photoSuffix = message.photo_file_id ? (locale === 'ru' ? ' [фото]' : ' [rasm]') : '';
-      const messageText =
-        message.sender_type === 'agent'
-          ? richTextToTelegramHtml(message.message_text)
-          : escapeHtml(message.message_text);
-      return `${index + 1}. <b>${escapeHtml(getSenderLabel(message.sender_type, locale))}:</b> ${messageText}${photoSuffix}`;
-    })
-    .join('\n');
 };
 
 const buildFaqSemanticSearchText = (
@@ -341,7 +292,7 @@ export async function enqueueSupportRequest(
     // ignore error
   }
 
-  SupportDispatcherService.enqueue({
+  await SupportDispatcherService.enqueue({
     userTelegramId: user.telegram_id,
     label: `support:${messageId}`,
     job: async () => {
@@ -369,7 +320,7 @@ export async function enqueueSupportRequest(
 export function formatAdminGroupMessage(
   ticketNumber: string,
   user: SupportAdminUserSnapshot,
-  messageText: string,
+  _messageText: string,
   createdAt: Date,
   options: AdminGroupMessageOptions = {},
 ): string {

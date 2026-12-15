@@ -1,14 +1,11 @@
 import { BotConversation, BotContext } from '../types/context';
-import { Keyboard } from 'grammy';
 import { i18n } from '../i18n';
 import { User, UserService, normalizeUserPhoneForIdentity } from '../services/user.service';
-import { verifySapUser } from './registration.conversation';
+import { requestSharedContactPhoneNumber, verifySapUser } from './registration.conversation';
 import { getMainKeyboardByLocale } from '../keyboards';
 import { getLocaleFromConversation } from '../utils/locale';
 import { sanitizeName } from '../utils/formatting/formatter.util';
 import { isSapBusinessPartnerAdmin } from '../utils/sap-business-partner.util';
-import { strictNormalizeUzPhone } from '../utils/uz-phone.util';
-import { logger } from '../utils/logger';
 
 /**
  * Conversation to change user's name
@@ -49,61 +46,6 @@ export async function changeNameConversation(conversation: BotConversation, ctx:
   await ctx.reply(i18n.t(locale, 'settings_name_updated'), {
     reply_markup: getMainKeyboardByLocale(locale, isAdmin, true),
   });
-}
-
-async function requestSharedContactPhoneNumber(
-  conversation: BotConversation,
-  ctx: BotContext,
-  locale: string,
-): Promise<{ phoneNumber: string; ctx: BotContext } | null> {
-  const telegramId = ctx.from?.id;
-  const sharePhoneButtonText = i18n.t(locale, 'share_phone_button');
-  const sharePhoneKeyboard = new Keyboard()
-    .requestContact(sharePhoneButtonText)
-    .resized()
-    .oneTime();
-
-  await ctx.reply(i18n.t(locale, 'ask_phone'), {
-    reply_markup: sharePhoneKeyboard,
-  });
-
-  while (true) {
-    const phoneCtx = await conversation.wait();
-    const message = phoneCtx.message;
-
-    if (message?.text === '/start') return null;
-
-    const contact = message?.contact;
-    if (contact) {
-      if (!telegramId || contact.user_id !== telegramId) {
-        await phoneCtx.reply(i18n.t(locale, 'phone_share_own_contact', {
-          button: sharePhoneButtonText,
-        }), {
-          reply_markup: sharePhoneKeyboard,
-        });
-        continue;
-      }
-
-      try {
-        return {
-          phoneNumber: strictNormalizeUzPhone(contact.phone_number),
-          ctx: phoneCtx,
-        };
-      } catch (error) {
-        logger.warn('Invalid phone number received from Telegram contact sharing:', {
-          phoneNumber: contact.phone_number,
-          telegramId,
-          error,
-        });
-      }
-    }
-
-    await phoneCtx.reply(i18n.t(locale, 'phone_share_only', {
-      button: sharePhoneButtonText,
-    }), {
-      reply_markup: sharePhoneKeyboard,
-    });
-  }
 }
 
 type PhoneUpdatePayload = Partial<User> & {

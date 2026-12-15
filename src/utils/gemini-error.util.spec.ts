@@ -19,7 +19,7 @@ test('formatGeminiRequestFailure redacts Gemini API keys from Axios error detail
   assert.match(message, /code=ECONNABORTED/);
   assert.match(
     message,
-    /url=https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.1-flash-lite-preview:generateContent\?key=\[REDACTED\]/,
+    /url=https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.1-flash-lite:generateContent\?key=\[REDACTED\]/,
   );
   assert.doesNotMatch(message, /SECRET_API_KEY/);
 });
@@ -113,7 +113,7 @@ test('formatGeminiRequestFailureSummary keeps admin alerts concise', () => {
   assert.match(message, /code=ERR_BAD_RESPONSE/);
   assert.match(message, /UNAVAILABLE/);
   assert.match(message, /high demand/);
-  assert.match(message, /model=gemini-3\.1-flash-lite-preview:generateContent/);
+  assert.match(message, /model=gemini-3\.1-flash-lite:generateContent/);
   assert.doesNotMatch(message, /SECRET_API_KEY/);
   assert.doesNotMatch(message, /Do not include this prompt/);
   assert.doesNotMatch(message, /contents/);

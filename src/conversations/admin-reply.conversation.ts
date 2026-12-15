@@ -1,3 +1,4 @@
+import { getLocaleFromConversation } from '../utils/locale';
 import { BotConversation, BotContext } from '../types/context';
 import { SupportService } from '../services/support/support.service';
 import { LockService } from '../services/lock.service';
@@ -6,7 +7,7 @@ import { redisService } from '../redis/redis.service';
 import { getSupportTicketRepliedKeyboard, getAdminReplyCancelKeyboard } from '../keyboards';
 import { logger } from '../utils/logger';
 import { isUserBlockedError, isMessageToDeleteNotFoundError } from '../utils/telegram/telegram-errors';
-import { bot } from '../bot';
+import { bot } from '../telegram';
 import { i18n } from '../i18n';
 import { getAdminGroupChatId, withAdminGroupMigrationRetry } from '../utils/telegram/admin-group-chat.util';
 import { escapeHtml, markdownToTelegramHtml } from '../utils/telegram/telegram-rich-text.util';
@@ -89,8 +90,7 @@ export async function adminReplyConversation(
     if (!replySession || !replySession.ticketNumber || !replySession.ticketId) {
         logger.error('Admin reply conversation: Missing ticket info in Redis');
         // Use default locale for error since we don't have admin info yet
-        const session = await conversation.external((c) => c.session);
-        const adminLocale = session?.__language_code || 'uz';
+        const adminLocale = await getLocaleFromConversation(conversation);
         await ctx.reply(i18n.t(adminLocale, 'admin_error_generic'), {
             reply_markup: { remove_keyboard: true }
         });
@@ -112,8 +112,7 @@ export async function adminReplyConversation(
     );
 
     // Get admin's locale from session
-    const sessionForLocale = await conversation.external((c) => c.session);
-    const adminLocale = sessionForLocale?.__language_code || 'uz';
+    const adminLocale = await getLocaleFromConversation(conversation);
 
     if (!ticket || ticket.status !== 'open') {
         await ctx.reply(i18n.t(adminLocale, 'admin_already_replied'));
@@ -168,33 +167,14 @@ export async function adminReplyConversation(
             return;
         }
 
-        // Check for text message
-        if (message?.text) {
+        if (message?.text || message?.photo) {
+            const photo = message.photo?.[message.photo.length - 1];
             await processReply(
                 conversation,
                 messageContext,
                 ticket,
-                user,
-                message.text,
-                undefined,
-                adminId,
-                adminLocale
-            );
-            return;
-        }
-
-        // Check for photo with caption
-        if (message?.photo) {
-            const photoFileId = message.photo[message.photo.length - 1].file_id;
-            const caption = message.caption || '';
-
-            await processReply(
-                conversation,
-                messageContext,
-                ticket,
-                user,
-                caption,
-                photoFileId,
+                message.text || message.caption || '',
+                photo?.file_id,
                 adminId,
                 adminLocale
             );
@@ -232,7 +212,6 @@ async function processReply(
     conversation: BotConversation,
     ctx: BotContext,
     ticket: NonNullable<Awaited<ReturnType<typeof SupportService.getTicketById>>>,
-    user: NonNullable<Awaited<ReturnType<typeof UserService.getUserByTelegramId>>>,
     replyText: string,
     photoFileId: string | undefined,
     adminId: number,

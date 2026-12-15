@@ -1,5 +1,6 @@
 import { config } from '../../config';
 import db from '../../database/database';
+import { readBatches } from '../../database/read-batches';
 import {
   FaqAnswerVariants,
   FaqAuthoringResult,
@@ -291,16 +292,21 @@ export class FaqService {
 
   static async findExactPublishedFaqByQuestion(question: string): Promise<FaqRecord | null> {
     try {
-      const publishedFaqs = await db<FaqRecord>('faqs')
-        .where({ status: 'published' })
-        .orderBy('created_at', 'desc')
-        .select('*');
-
-      const exactMatch = publishedFaqs.find((faq) => isExactFaqQuestionMatch(faq, question));
-      logger.debug(
-        `[FAQ_EXACT] Checked ${publishedFaqs.length} published FAQs for question="${previewQuestionForLogs(question)}"; matched=${exactMatch ? `faq:${exactMatch.id}` : 'none'}`,
+      // Exact matching needs only the question aliases. Do not pull every
+      // answer and 1,536-element vector into RAM on each support message.
+      let matchId: number | undefined;
+      await readBatches<Pick<FaqRecord, 'id' | 'retrieval_profile' | keyof FaqQuestionVariants>>(
+        db('faqs').where({ status: 'published' }).orderBy('created_at', 'desc')
+          .select('id', 'question_uz', 'question_ru', 'question_en', 'retrieval_profile'),
+        (rows) => {
+          const match = rows.find((faq) => isExactFaqQuestionMatch(faq, question));
+          if (match) {
+            matchId = Number(match.id);
+            return false;
+          }
+        },
       );
-      return exactMatch || null;
+      return matchId === undefined ? null : await this.getPublishedFaqById(matchId);
     } catch (error) {
       if (this.isMissingFaqTableError(error)) {
         logger.warn('FAQ table is missing while checking exact FAQ support matches.');

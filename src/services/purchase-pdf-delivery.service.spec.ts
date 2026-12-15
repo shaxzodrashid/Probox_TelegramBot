@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { existsSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import axios from 'axios';
+import type { InputFile } from 'grammy';
 
 process.env.BOT_ENABLED = 'false';
 process.env.API_ENABLED = 'true';
 process.env.API_KEY = 'test-api-key';
 process.env.API_HOST = '127.0.0.1';
+process.env.SUPPORT_GROUP_ID = '-1001234567890';
 
 import { PurchasePdfDeliveryService } from './purchase-pdf-delivery.service';
+import { bot } from '../telegram';
 import { User, UserService } from './user.service';
 
 const makeUser = (overrides: Partial<User> = {}): User => ({
@@ -81,7 +87,7 @@ test('PurchasePdfDeliveryService falls back to phone_number, syncs SAP data, the
       ];
     },
   };
-  serviceInternals.downloadPdf = async () => Buffer.from('pdf');
+  serviceInternals.downloadPdf = async () => {};
   serviceInternals.sendPdfToUser = async (user: User) => {
     calls.push('sendUser');
     sentUser = user;
@@ -134,4 +140,33 @@ test('PurchasePdfDeliveryService falls back to phone_number, syncs SAP data, the
     serviceInternals.sendPdfToAdminGroup = originalSendPdfToAdminGroup;
     serviceInternals.sapService = originalSapService;
   }
+});
+
+test('one streamed download can be reopened for admin delivery and is removed on failure', async (t) => {
+  const user = makeUser();
+  const download = t.mock.method(axios, 'get', async (_url: string, options: { responseType: string }) => {
+    assert.equal(options.responseType, 'stream');
+    return { data: Readable.from([Buffer.from('part A'), Buffer.from('part B')]) };
+  });
+  t.mock.method(UserService, 'getUserBySapCardCode', async () => user);
+  t.mock.method(UserService, 'unblockUserIfBlocked', async () => {});
+  const deliveries: Array<{ id: string; file: string; text: string }> = [];
+  t.mock.method(bot.api, 'sendDocument', async (id: number | string, document: InputFile) => {
+    const stream = await document.toRaw() as import('node:fs').ReadStream;
+    let text = '';
+    for await (const chunk of stream) text += chunk;
+    deliveries.push({ id: String(id), file: String(stream.path), text });
+    if (String(id) === '-1001234567890') throw new Error('simulated upload failure');
+  });
+
+  const result = await PurchasePdfDeliveryService.process({
+    cardCode: 'C1', pdfUrl: 'https://example.com/invoice.pdf',
+  });
+  assert.equal(result.userDelivered, true);
+  assert.equal(result.adminGroupDelivered, false);
+  assert.equal(download.mock.callCount(), 1);
+  assert.deepEqual(deliveries.map((d) => d.id), [String(user.telegram_id), '-1001234567890']);
+  assert.deepEqual(deliveries.map((d) => d.text), ['part Apart B', 'part Apart B']);
+  assert.equal(deliveries[0].file, deliveries[1].file);
+  assert.equal(existsSync(deliveries[0].file), false);
 });

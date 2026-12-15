@@ -1,19 +1,13 @@
 import { rejectRetiredCouponOperation } from './coupon-retirement';
-import type { Knex } from 'knex';
 import { IPurchaseInstallment } from '../../interfaces/purchase.interface';
 import { SapService } from '../../sap/sap-hana.service';
 import { HanaService } from '../../sap/hana.service';
-import { formatItemsList } from '../../utils/formatting/items-formatter.util';
-import { formatDateForLocale } from '../../utils/time/tashkent-time.util';
-import { BotNotificationService } from '../bot-notification.service';
 import { User, UserService } from '../user.service';
 import {
   Coupon,
   CouponService,
   RepairablePaymentOnTimeCoupon,
 } from './coupon.service';
-
-type DbExecutor = Knex | Knex.Transaction;
 
 export interface PaymentOnTimeCouponRepairDelivery {
   user_telegram_id: number;
@@ -47,8 +41,6 @@ interface InstallmentOwnership {
 
 export class PaymentOnTimeCouponRepairService {
   private static readonly sapService = new SapService(new HanaService());
-  private static readonly RECOVERY_DISPATCH_TYPE = 'payment_on_time_recovery';
-  private static readonly SUCCESSFUL_DISPATCH_TYPES = ['payment_on_time', 'payment_on_time_recovery'];
   private static readonly SAMPLE_LIMIT = 20;
 
   static buildInstallmentKey(
@@ -60,43 +52,6 @@ export class PaymentOnTimeCouponRepairService {
     }
 
     return `${docEntry}:${installmentId}`;
-  }
-
-  static async getOwnedInstallmentsByKey(
-    sapCardCode: string,
-  ): Promise<Map<string, IPurchaseInstallment>> {
-    if (!sapCardCode) {
-      return new Map();
-    }
-
-    const installments = await this.sapService.getBPpurchasesByCardCode(sapCardCode);
-    return this.buildInstallmentsByKey(installments);
-  }
-
-  static async assignOwnedCouponsToUser(
-    params: {
-      user: User;
-      installmentsByKey: Map<string, IPurchaseInstallment>;
-      executor?: DbExecutor;
-    },
-  ): Promise<Coupon[]> {
-    if (params.installmentsByKey.size === 0) {
-      return [];
-    }
-
-    const installmentPairs = Array.from(params.installmentsByKey.values()).map((installment) => ({
-      docEntry: installment.DocEntry,
-      installmentId: installment.InstlmntID,
-    }));
-
-    return CouponService.assignPaymentOnTimeCouponsByInstallments(
-      {
-        userId: params.user.id,
-        installmentPairs,
-        phoneNumber: params.user.phone_number,
-      },
-      params.executor,
-    );
   }
 
   static async sendRecoveryNotificationsForUser(params: {
@@ -173,49 +128,7 @@ export class PaymentOnTimeCouponRepairService {
       }
 
       summary.repairableCoupons += 1;
-
-      if (options.dryRun) {
-        summary.wouldRepairCoupons += 1;
-        continue;
-      }
-
-      const attachResult = await CouponService.attachCouponToUser({
-        couponId: coupon.id,
-        userId: ownership.user.id,
-        phoneNumber: ownership.user.phone_number,
-      });
-
-      if (!attachResult.attached) {
-        summary.skippedCoupons += 1;
-        this.addSample(summary, coupon, 'mapping_conflict');
-        continue;
-      }
-
-      summary.repairedCoupons += 1;
-
-      if (!options.notify || coupon.status !== 'active') {
-        continue;
-      }
-
-      const alreadyDelivered = await CouponService.hasSuccessfulDispatch(
-        coupon.id,
-        this.SUCCESSFUL_DISPATCH_TYPES,
-      );
-      if (alreadyDelivered) {
-        continue;
-      }
-
-      const result = await this.sendRecoveryNotification({
-        user: ownership.user,
-        coupon: attachResult.coupon || coupon,
-        installment: ownership.installment,
-      });
-
-      if (result.delivered) {
-        summary.notifiedCoupons += 1;
-      } else {
-        summary.failedNotifications += 1;
-      }
+      summary.wouldRepairCoupons += 1;
     }
 
     return summary;
@@ -304,57 +217,6 @@ export class PaymentOnTimeCouponRepairService {
       ownershipByKey,
       ambiguousKeys,
     };
-  }
-
-  private static buildInstallmentsByKey(
-    installments: IPurchaseInstallment[],
-  ): Map<string, IPurchaseInstallment> {
-    const installmentsByKey = new Map<string, IPurchaseInstallment>();
-
-    for (const installment of installments) {
-      const installmentKey = this.buildInstallmentKey(
-        installment.DocEntry,
-        installment.InstlmntID,
-      );
-      if (!installmentKey) {
-        continue;
-      }
-
-      installmentsByKey.set(installmentKey, installment);
-    }
-
-    return installmentsByKey;
-  }
-
-  private static buildUserDisplayName(user: User): string {
-    return [user.first_name, user.last_name].filter(Boolean).join(' ') || user.phone_number || 'Mijoz';
-  }
-
-  private static async sendRecoveryNotification(params: {
-    user: User;
-    coupon: Coupon;
-    installment: IPurchaseInstallment;
-  }): Promise<{
-    delivered: boolean;
-    error?: string;
-  }> {
-    return BotNotificationService.sendTemplateMessage({
-      user: params.user,
-      templateType: 'payment_paid_on_time',
-      placeholders: {
-        customer_name: this.buildUserDisplayName(params.user),
-        coupon_code: params.coupon.code,
-        payment_due_date: formatDateForLocale(
-          params.installment.InstDueDate,
-          params.user.language_code || 'uz',
-        ),
-        product_name: formatItemsList(params.installment.itemsPairs) || '',
-        referrer_name: '',
-        prize_name: '',
-      },
-      couponId: params.coupon.id,
-      dispatchType: this.RECOVERY_DISPATCH_TYPE,
-    });
   }
 
   private static addSample(

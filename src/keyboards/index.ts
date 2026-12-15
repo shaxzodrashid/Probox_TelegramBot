@@ -1,7 +1,7 @@
 import { InlineKeyboard, Keyboard } from 'grammy';
 import { CustomContext } from '../types/context';
 import { i18n } from '../i18n';
-import { Contract } from '../data/contracts.mock';
+import type { Contract } from '../interfaces/contract.interface';
 import { PaymentContract } from '../interfaces/payment.interface';
 
 export const getMainKeyboard = (ctx: CustomContext, isAdmin: boolean = false, isLoggedIn: boolean = false) => {

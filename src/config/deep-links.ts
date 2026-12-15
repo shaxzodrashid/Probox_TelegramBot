@@ -1,4 +1,5 @@
 import { config } from '.';
+import path from 'node:path';
 
 export type DeepLinkSlug = 'aksiya_01' | 'aksiya_02' | 'aksiya_03' | 'aksiya_04';
 
@@ -52,7 +53,7 @@ const deepLinkConfig: Record<DeepLinkSlug, DeepLinkConfig> = {
     mediaPlacement: 'between_texts',
     media: {
       type: 'video_note_file',
-      path: 'src/uploads/test.mp4',
+      path: path.join(__dirname, '../uploads/test.mp4'),
     },
   },
 };

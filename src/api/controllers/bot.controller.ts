@@ -28,7 +28,7 @@ export class BotController {
     let normalizedPhone: string;
     try {
       normalizedPhone = strictNormalizeUzPhone(phone);
-    } catch (error) {
+    } catch {
       throw new ApiError(400, 'Telefon raqami noto‘g‘ri formatda', 'INVALID_PHONE_FORMAT');
     }
 

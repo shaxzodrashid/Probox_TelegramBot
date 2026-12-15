@@ -1,6 +1,10 @@
 import axios from 'axios';
+import { createWriteStream } from 'node:fs';
+import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { withTemporaryFile } from '../utils/temporary-file';
 import { InputFile } from 'grammy';
-import { bot } from '../bot';
+import { bot } from '../telegram';
 import { HanaService } from '../sap/hana.service';
 import { SapService } from '../sap/sap-hana.service';
 import { sanitizeName } from '../utils/formatting/formatter.util';
@@ -135,17 +139,18 @@ export class PurchasePdfDeliveryService {
     return this.sanitizeFileName(`purchase-${suffix}`);
   }
 
-  private static async downloadPdf(pdfUrl: string): Promise<Buffer> {
+  private static async downloadPdf(pdfUrl: string, path: string): Promise<void> {
     try {
-      const response = await axios.get<ArrayBuffer>(pdfUrl, {
-        responseType: 'arraybuffer',
+      const response = await axios.get<Readable>(pdfUrl, {
+        responseType: 'stream',
         timeout: 30000,
       });
 
-      return Buffer.from(response.data);
+      await pipeline(response.data, createWriteStream(path, { mode: 0o600 }));
     } catch (error) {
-      if (axios.isAxiosError(error)) {
-        logger.error(`[PURCHASE_PDF_DELIVERY] Failed to download PDF from ${pdfUrl}: ${error.message}`);
+      if (axios.isAxiosError<Readable>(error)) {
+        error.response?.data?.destroy?.();
+        logger.error(`[PURCHASE_PDF_DELIVERY] Failed to download PDF: ${error.message}`);
         throw new PurchasePdfDeliveryError(
           502,
           'PDF_DOWNLOAD_FAILED',
@@ -229,13 +234,13 @@ export class PurchasePdfDeliveryService {
 
   private static async sendPdfToUser(
     user: User,
-    pdfBuffer: Buffer,
+    path: string,
     fileName: string,
   ): Promise<UserDeliveryAttempt> {
     try {
       await bot.api.sendDocument(
         user.telegram_id,
-        new InputFile(Buffer.from(pdfBuffer), fileName),
+        new InputFile(path, fileName),
       );
       await UserService.unblockUserIfBlocked(user.telegram_id);
 
@@ -309,7 +314,7 @@ export class PurchasePdfDeliveryService {
   }
 
   private static async sendPdfToAdminGroup(params: {
-    pdfBuffer: Buffer;
+    path: string;
     fileName: string;
     caption: string;
   }): Promise<{ delivered: boolean; error?: string }> {
@@ -322,7 +327,7 @@ export class PurchasePdfDeliveryService {
 
     try {
       await withAdminGroupMigrationRetry((chatId) =>
-        bot.api.sendDocument(chatId, new InputFile(Buffer.from(params.pdfBuffer), params.fileName), {
+        bot.api.sendDocument(chatId, new InputFile(params.path, params.fileName), {
           caption: params.caption,
           parse_mode: 'HTML',
         }),
@@ -340,8 +345,14 @@ export class PurchasePdfDeliveryService {
   }
 
   static async process(payload: PurchasePdfDeliveryPayload): Promise<PurchasePdfDeliveryResult> {
+    return withTemporaryFile(async (path) => {
+      await this.downloadPdf(payload.pdfUrl, path);
+      return this.deliver(payload, path);
+    });
+  }
+
+  private static async deliver(payload: PurchasePdfDeliveryPayload, path: string): Promise<PurchasePdfDeliveryResult> {
     const fileName = this.resolveFileName(payload);
-    const pdfBuffer = await this.downloadPdf(payload.pdfUrl);
     const resolvedUser = await this.resolveUser(payload);
 
     const result: PurchasePdfDeliveryResult = {
@@ -372,7 +383,7 @@ export class PurchasePdfDeliveryService {
     };
 
     if (resolvedUser.user) {
-      const userDeliveryAttempt = await this.sendPdfToUser(resolvedUser.user, pdfBuffer, fileName);
+      const userDeliveryAttempt = await this.sendPdfToUser(resolvedUser.user, path, fileName);
       result.userDelivered = userDeliveryAttempt.delivered;
 
       if (userDeliveryAttempt.error) {
@@ -381,7 +392,7 @@ export class PurchasePdfDeliveryService {
     }
 
     const adminGroupAttempt = await this.sendPdfToAdminGroup({
-      pdfBuffer,
+      path,
       fileName,
       caption: this.buildAdminCaption({
         payload,

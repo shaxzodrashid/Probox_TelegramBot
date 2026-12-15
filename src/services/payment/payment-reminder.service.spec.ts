@@ -24,7 +24,6 @@ const internals = PaymentReminderService as unknown as {
   acquireRunLock: () => Promise<string>;
   releaseRunLock: (token: string) => Promise<void>;
   fetchInstallments: (window: { dueDateFrom: string; dueDateTo: string }) => Promise<unknown[]>;
-  hasReminderBeenSent: () => Promise<boolean>;
   logReminder: (log: { status: string }) => Promise<void>;
   notifyAdminsAboutMissingTemplates: (types: Set<string>) => Promise<void>;
 };
@@ -54,7 +53,6 @@ function setup(t: TestContext) {
   t.mock.method(internals, 'releaseRunLock', async (token: string) => {
     released.push(token);
   });
-  t.mock.method(internals, 'hasReminderBeenSent', async () => false);
   t.mock.method(internals, 'logReminder', async (log: { status: string }) => {
     logs.push(log.status);
   });

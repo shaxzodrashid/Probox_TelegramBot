@@ -53,12 +53,6 @@ export const config = {
     5 * 60,
   ),
 
-  // SMS Configuration
-  SMS_API_URL: process.env.SMS_API_URL || '',
-  SMS_ORIGINATOR: process.env.SMS_ORIGINATOR || '',
-  SMS_USERNAME: process.env.SMS_USERNAME || '',
-  SMS_PASSWORD: process.env.SMS_PASSWORD || '',
-
   // MinIO Configuration
   MINIO_ENDPOINT: process.env.MINIO_ENDPOINT || 'localhost',
   MINIO_PORT: parseInt(process.env.MINIO_PORT || '9000', 10),
@@ -74,7 +68,7 @@ export const config = {
 
   // Rate Limits
   EXPORT_RATE_LIMIT: parseInt(process.env.EXPORT_RATE_LIMIT || '5', 10), // Max exports per hour
-  BROADCAST_BATCH_SIZE: parseInt(process.env.BROADCAST_BATCH_SIZE || '25', 10),
+  BROADCAST_BATCH_SIZE: parsePositiveInteger(process.env.BROADCAST_BATCH_SIZE, 25),
   BROADCAST_DELAY_MS: parseInt(process.env.BROADCAST_DELAY_MS || '1000', 10),
   LOG_LEVEL: process.env.LOG_LEVEL || 'info',
 

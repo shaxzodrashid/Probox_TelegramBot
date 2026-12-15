@@ -22,53 +22,12 @@ export interface Promotion {
   updated_at: Date;
 }
 
-export interface PromotionPrize {
-  id: number;
-  promotion_id: number;
-  title: string;
-  description?: string | null;
-  image_object_key?: string | null;
-  image_mime_type?: string | null;
-  image_file_name?: string | null;
-  is_active: boolean;
-  created_at: Date;
-  updated_at: Date;
-}
-
 export interface PromotionListResult {
   data: Promotion[];
   total: number;
   page: number;
   limit: number;
   totalPages: number;
-}
-
-export interface PromotionPrizeListItem extends PromotionPrize {
-  promotion_title_uz?: string | null;
-  promotion_title_ru?: string | null;
-  promotion_slug?: string | null;
-}
-
-export interface PromotionPrizeListResult {
-  data: PromotionPrizeListItem[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-}
-
-export interface CreatePrizeInput {
-  promotion_id: number;
-  title: string;
-  description?: string | null;
-  is_active: boolean;
-}
-
-export interface UpdatePrizeInput {
-  promotion_id?: number;
-  title?: string;
-  description?: string | null;
-  is_active?: boolean;
 }
 
 export interface CreatePromotionInput {
@@ -104,12 +63,6 @@ export interface PromotionImageInput {
 export class PromotionService {
   private static baseQuery() {
     return db<Promotion>('promotions').whereNull('deleted_at');
-  }
-
-  private static prizeBaseQuery() {
-    return db('promotion_prizes as pp')
-      .leftJoin('promotions as p', 'p.id', 'pp.promotion_id')
-      .whereNull('p.deleted_at');
   }
 
   private static normalizePromotionInput<T extends CreatePromotionInput | UpdatePromotionInput>(input: T): T {
@@ -149,25 +102,6 @@ export class PromotionService {
     return `promotions/${promotionId}/cover/cover-${Date.now()}${extension}`;
   }
 
-  private static buildPrizeImageObjectKey(prizeId: number, fileName?: string | null): string {
-    const extension = (fileName ? path.extname(fileName) : '') || '.jpg';
-    return `promotion-prizes/${prizeId}/image/image-${Date.now()}${extension}`;
-  }
-
-  private static normalizePrizeInput<T extends CreatePrizeInput | UpdatePrizeInput>(input: T): T {
-    const normalized = { ...input };
-
-    if (typeof normalized.title === 'string') {
-      normalized.title = normalized.title.trim();
-    }
-
-    if (typeof normalized.description === 'string') {
-      normalized.description = normalized.description.trim();
-    }
-
-    return normalized as T;
-  }
-
   static async getActivePromotions(now: Date = new Date()): Promise<Promotion[]> {
     return this.baseQuery()
       .where('is_active', true)
@@ -178,11 +112,6 @@ export class PromotionService {
         query.whereNull('ends_at').orWhere('ends_at', '>=', now);
       })
       .orderBy([{ column: 'starts_at', order: 'asc' }, { column: 'created_at', order: 'desc' }]);
-  }
-
-  static async getPromotionById(id: number): Promise<Promotion | null> {
-    const promotion = await this.baseQuery().where('id', id).first();
-    return promotion || null;
   }
 
   static async getPromotionForAdmin(id: number): Promise<Promotion | null> {
@@ -213,11 +142,6 @@ export class PromotionService {
 
     const [promotion] = await this.getActivePromotions(now);
     return promotion || null;
-  }
-
-  static async listPromotions(): Promise<Promotion[]> {
-    return this.baseQuery()
-      .orderBy([{ column: 'is_active', order: 'desc' }, { column: 'created_at', order: 'desc' }]);
   }
 
   static async listPromotionsPage(page: number = 1, limit: number = 6): Promise<PromotionListResult> {
@@ -367,178 +291,5 @@ export class PromotionService {
       .returning('*');
 
     return updated || null;
-  }
-
-  static async replacePrizeImage(id: number, input: PromotionImageInput): Promise<PromotionPrize | null> {
-    const prize = await db<PromotionPrize>('promotion_prizes').where({ id }).first();
-    if (!prize) {
-      return null;
-    }
-
-    const objectKey = this.buildPrizeImageObjectKey(id, input.fileName);
-    await minioService.uploadFile(objectKey, input.buffer, {
-      'Content-Type': input.mimeType || 'image/jpeg',
-    });
-
-    if (prize.image_object_key) {
-      await minioService.deleteFile(prize.image_object_key).catch(() => undefined);
-    }
-
-    const [updated] = await db<PromotionPrize>('promotion_prizes')
-      .where({ id })
-      .update({
-        image_object_key: objectKey,
-        image_mime_type: input.mimeType || 'image/jpeg',
-        image_file_name: input.fileName || path.basename(objectKey),
-        updated_at: new Date(),
-      })
-      .returning('*');
-
-    return updated || null;
-  }
-
-  static async removePrizeImage(id: number): Promise<PromotionPrize | null> {
-    const prize = await db<PromotionPrize>('promotion_prizes').where({ id }).first();
-    if (!prize) {
-      return null;
-    }
-
-    if (prize.image_object_key) {
-      await minioService.deleteFile(prize.image_object_key).catch(() => undefined);
-    }
-
-    const [updated] = await db<PromotionPrize>('promotion_prizes')
-      .where({ id })
-      .update({
-        image_object_key: null,
-        image_mime_type: null,
-        image_file_name: null,
-        updated_at: new Date(),
-      })
-      .returning('*');
-
-    return updated || null;
-  }
-
-  static async listPrizes(promotionId?: number): Promise<PromotionPrize[]> {
-    const query = db<PromotionPrize>('promotion_prizes');
-    if (promotionId) {
-      query.where('promotion_id', promotionId);
-    }
-    return query.orderBy('created_at', 'desc');
-  }
-
-  static async listPrizesPage(page: number = 1, limit: number = 6): Promise<PromotionPrizeListResult> {
-    const safePage = Math.max(1, page);
-    const safeLimit = Math.max(1, limit);
-    const countRows = await db('promotion_prizes as pp')
-      .join('promotions as p', 'p.id', 'pp.promotion_id')
-      .whereNull('p.deleted_at')
-      .count('pp.id as count') as Array<{ count: string | number }>;
-    const total = Number(countRows[0]?.count || 0);
-    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
-    const currentPage = Math.min(safePage, totalPages);
-    const offset = (currentPage - 1) * safeLimit;
-
-    const data = await this.prizeBaseQuery()
-      .clone()
-      .select(
-        'pp.*',
-        'p.title_uz as promotion_title_uz',
-        'p.title_ru as promotion_title_ru',
-        'p.slug as promotion_slug',
-      )
-      .orderBy([{ column: 'pp.is_active', order: 'desc' }, { column: 'pp.created_at', order: 'desc' }])
-      .limit(safeLimit)
-      .offset(offset);
-
-    return {
-      data,
-      total,
-      page: currentPage,
-      limit: safeLimit,
-      totalPages,
-    };
-  }
-
-  static async getPrizeById(id: number): Promise<PromotionPrizeListItem | null> {
-    const prize = await this.prizeBaseQuery()
-      .clone()
-      .select(
-        'pp.*',
-        'p.title_uz as promotion_title_uz',
-        'p.title_ru as promotion_title_ru',
-        'p.slug as promotion_slug',
-      )
-      .where('pp.id', id)
-      .first();
-
-    return prize || null;
-  }
-
-  static async createPrize(input: CreatePrizeInput): Promise<PromotionPrize> {
-    const normalized = this.normalizePrizeInput(input);
-
-    const [prize] = await db<PromotionPrize>('promotion_prizes')
-      .insert({
-        ...normalized,
-        updated_at: new Date(),
-      })
-      .returning('*');
-
-    return prize;
-  }
-
-  static async updatePrize(id: number, input: UpdatePrizeInput): Promise<PromotionPrize | null> {
-    const prize = await db<PromotionPrize>('promotion_prizes').where({ id }).first();
-    if (!prize) {
-      return null;
-    }
-
-    const normalized = this.normalizePrizeInput(input);
-
-    const [updated] = await db<PromotionPrize>('promotion_prizes')
-      .where({ id })
-      .update({
-        ...normalized,
-        updated_at: new Date(),
-      })
-      .returning('*');
-
-    return updated || null;
-  }
-
-  static async setPrizeActiveState(id: number, isActive: boolean): Promise<PromotionPrize | null> {
-    const [updated] = await db<PromotionPrize>('promotion_prizes')
-      .where({ id })
-      .update({
-        is_active: isActive,
-        updated_at: new Date(),
-      })
-      .returning('*');
-
-    return updated || null;
-  }
-
-  static async deletePrize(id: number): Promise<boolean> {
-    const deleted = await db<PromotionPrize>('promotion_prizes')
-      .where({ id })
-      .del();
-
-    return deleted > 0;
-  }
-
-  static async listActivePrizesForPromotion(promotionId: number): Promise<PromotionPrize[]> {
-    return db<PromotionPrize>('promotion_prizes')
-      .where({ promotion_id: promotionId, is_active: true })
-      .orderBy([{ column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' }]);
-  }
-
-  static async getActivePrizeForPromotion(promotionId: number): Promise<PromotionPrize | null> {
-    const prize = await db<PromotionPrize>('promotion_prizes')
-      .where({ promotion_id: promotionId, is_active: true })
-      .orderBy('created_at', 'asc')
-      .first();
-    return prize || null;
   }
 }

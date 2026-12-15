@@ -4,6 +4,7 @@ import {
   findBranchByNameCaseInsensitive,
   findNearestBranch,
   formatWorkTimeRange,
+  normalizeBranchName,
   parseWorkTimeRange,
 } from './branch.util';
 

@@ -2,7 +2,7 @@ import { Context, SessionFlavor } from 'grammy';
 import { I18nFlavor } from '@grammyjs/i18n';
 import { ConversationFlavor, Conversation } from '@grammyjs/conversations';
 
-import { Contract } from '../data/contracts.mock';
+import type { Contract } from '../interfaces/contract.interface';
 import { PaymentContract } from '../interfaces/payment.interface';
 import { FaqAnswerVariants, FaqAuthoringResult } from './faq.types';
 import type { TelegramAuthState } from '../utils/telegram/telegram-auth.util';
@@ -21,12 +21,6 @@ export type PromotionEditableField =
   | 'starts_at'
   | 'ends_at'
   | 'assign_coupons';
-
-export type PromotionPrizeEditableField =
-  | 'promotion_id'
-  | 'title'
-  | 'description'
-  | 'image';
 
 export type MessageTemplateEditableField =
   | 'template_key'
@@ -71,12 +65,6 @@ export interface SessionData {
     promotionId: number;
     field: PromotionEditableField;
   };
-  adminPrizeListPage?: number;
-  adminPrizeEditTarget?: {
-    prizeId: number;
-    field: PromotionPrizeEditableField;
-  };
-  adminWinnerCouponCode?: string;
   adminTemplateListPage?: number;
   adminTemplateEditTarget?: {
     templateId: number;

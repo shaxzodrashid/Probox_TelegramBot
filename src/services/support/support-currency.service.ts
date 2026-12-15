@@ -94,6 +94,11 @@ export class SupportCurrencyService {
     currency: string,
     value: CachedExchangeRateInfo,
   ): CachedExchangeRateInfo {
+    // Keys originate in user queries. Expired one-off lookups may never be read again.
+    if (this.exchangeRateCache.size >= 256) {
+      const oldest = this.exchangeRateCache.keys().next().value;
+      if (oldest !== undefined) this.exchangeRateCache.delete(oldest);
+    }
     this.exchangeRateCache.set(currency, {
       expiresAt: Date.now() + this.exchangeRateCacheTtlMs,
       value,

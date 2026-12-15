@@ -9,9 +9,6 @@ const PRODUCT_SIGNAL_REGEX =
 const CATALOG_SIGNAL_REGEX =
   /\b(qanaqa|qaysi|katalog\w*|catalog\w*|ro['’`]?yxat\w*|list\w*|ассортимент\w*|spisok\w*|модел\w*|modellar\w*|turdagi)\b/i;
 
-const PRICE_SIGNAL_REGEX =
-  /\b(narx\w*|qancha|qanchadan|price|cost|сколько|цена|стоит|bo['’`]?vott[iu]|turibdi|turipti)\b/i;
-
 const BRANCH_LOCATION_REGEX =
   /\b(filial\w*|branch\w*|manzil\w*|adres\w*|address\w*|location\w*|qayerda|qaerda|qatta|joylashgan\w*|где|адрес\w*)\b/i;
 

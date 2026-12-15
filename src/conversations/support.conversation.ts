@@ -6,7 +6,7 @@ import { i18n } from '../i18n';
 import { UserService } from '../services/user.service';
 import { logger } from '../utils/logger';
 import { getLocaleFromConversation } from '../utils/locale';
-import { bot } from '../bot';
+import { bot } from '../telegram';
 import { enqueueSupportRequest } from '../utils/support/support.util';
 import {
   resolveUiTextAction,

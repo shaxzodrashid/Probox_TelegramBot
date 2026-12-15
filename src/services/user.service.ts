@@ -145,17 +145,26 @@ export class UserService {
       .update({ is_blocked: false, updated_at: new Date() });
   }
 
-  static async getUsersWithoutSapCardCode(): Promise<User[]> {
-    return db('users')
-      .whereNull('sap_card_code')
-      .whereNotNull('phone_number')
-      .select('*');
+  static async *usersMissingSapCode() {
+    let before: number | undefined;
+    while (true) {
+      const query = db('users').whereNull('sap_card_code').whereNotNull('phone_number');
+      if (before !== undefined) query.where('id', '<', before);
+      const users: Pick<User, 'id' | 'telegram_id' | 'phone_number'>[] = await query
+        .select('id', 'telegram_id', 'phone_number').orderBy('id', 'desc').limit(500);
+      if (!users.length) break;
+      yield users;
+      before = users[users.length - 1].id;
+    }
   }
 
   static async getUsersWithSapCardCode(): Promise<User[]> {
     return db('users')
       .whereNotNull('sap_card_code')
-      .select('*');
+      .select(
+        'id', 'telegram_id', 'sap_card_code', 'first_name', 'last_name', 'phone_number',
+        'language_code', 'is_admin', 'created_at', 'updated_at',
+      );
   }
 
   static async getUsersByIds(ids: number[]): Promise<User[]> {

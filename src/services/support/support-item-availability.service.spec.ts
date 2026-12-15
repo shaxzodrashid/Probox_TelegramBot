@@ -84,6 +84,7 @@ test('SupportItemAvailabilityService trims input, clamps limits, normalizes item
       items: [
         {
           item_code: 'IP16PM',
+          imei: null,
           item_name: 'iPhone 16 Pro Max',
           store_code: 'W02',
           store_name: 'Samarqand Darvoza',
@@ -99,6 +100,7 @@ test('SupportItemAvailabilityService trims input, clamps limits, normalizes item
         },
         {
           item_code: 'IP16',
+          imei: null,
           item_name: 'iPhone 16',
           store_code: 'W01',
           store_name: 'Nurafshon',

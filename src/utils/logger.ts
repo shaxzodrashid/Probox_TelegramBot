@@ -21,19 +21,15 @@ if (!fs.existsSync(LOGS_DIR)) {
 const SESSION_LOG_FILE = (() => {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const date = now.toISOString().slice(0, 10);           // "YYYY-MM-DD"
+  const date = now.toISOString().slice(0, 10); // "YYYY-MM-DD"
   const hour = pad(now.getHours());
   const minute = pad(now.getMinutes());
   return path.join(LOGS_DIR, `${date}_${hour}-${minute}.log`);
 })();
 
-/** Strip ANSI escape codes so log files stay clean and human-readable */
-const stripAnsi = (str: string): string =>
-  str.replace(/\u001B\[[0-9;]*m/g, '');
-
 /** Append a single line to the session log file (non-blocking) */
 const writeToFile = (line: string): void => {
-  const cleanLine = stripAnsi(line);
+  const cleanLine = util.stripVTControlCharacters(line);
   fs.appendFile(SESSION_LOG_FILE, cleanLine + '\n', 'utf8', (err) => {
     if (err) {
       // Avoid infinite recursion – write directly to stderr
@@ -44,7 +40,7 @@ const writeToFile = (line: string): void => {
 
 // ── Argument formatter ────────────────────────────────────────────────────────
 const formatArgs = (args: unknown[]): string[] => {
-  return args.map(arg => {
+  return args.map((arg) => {
     if (typeof arg === 'object' && arg !== null) {
       return util.inspect(arg, { depth: null, colors: true, showHidden: false });
     }
@@ -60,34 +56,21 @@ const buildLine = (level: string, message: string, args: unknown[]): string => {
   return parts.join(' ');
 };
 
-// ── Logger ────────────────────────────────────────────────────────────────────
+function logAt(level: 'debug' | 'info' | 'warn' | 'error') {
+  return (message: string, ...args: unknown[]) => {
+    if (level === 'debug' && !isDevelopment && logLevel !== 'debug' && logLevel !== 'extra-high')
+      return;
+    const line = buildLine(level.toUpperCase(), message, args);
+    console[level](line);
+    writeToFile(line);
+  };
+}
+
 export const logger = {
-  debug: (message: string, ...args: unknown[]) => {
-    if (isDevelopment || logLevel === 'debug' || logLevel === 'extra-high') {
-      const line = buildLine('DEBUG', message, args);
-      console.debug(line);
-      writeToFile(line);
-    }
-  },
-
-  info: (message: string, ...args: unknown[]) => {
-    const line = buildLine('INFO', message, args);
-    console.info(line);
-    writeToFile(line);
-  },
-
-  error: (message: string, ...args: unknown[]) => {
-    const line = buildLine('ERROR', message, args);
-    console.error(line);
-    writeToFile(line);
-  },
-
-  warn: (message: string, ...args: unknown[]) => {
-    const line = buildLine('WARN', message, args);
-    console.warn(line);
-    writeToFile(line);
-  },
-
+  debug: logAt('debug'),
+  info: logAt('info'),
+  warn: logAt('warn'),
+  error: logAt('error'),
   table: (data: unknown, properties?: string[]) => {
     if (isDevelopment || logLevel === 'extra-high') {
       console.table(data, properties);
@@ -98,4 +81,3 @@ export const logger = {
     }
   },
 };
-
